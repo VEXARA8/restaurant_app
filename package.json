@@ -8,11 +8,16 @@
   "scripts": {
     "dev": "APP_ENV=development node server.js",
     "start": "node server.js",
-    "test": "node test/smoke.mjs"
+    "test": "node test/smoke.mjs",
+    "deploy": "wrangler deploy",
+    "dev:worker": "wrangler dev"
   },
   "version": "1.0.0",
   "dependencies": {
     "@libsql/client": "^0.18.0"
   },
-  "type": "commonjs"
+  "type": "commonjs",
+  "devDependencies": {
+    "wrangler": "^4.177.0"
+  }
 }

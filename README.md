@@ -5,7 +5,7 @@
 ## التقنية وسبب الاختيار
 
 - **Node.js ≥ 22.5** مع مكتبة واحدة فقط (`@libsql/client`) لربط قاعدة البيانات السحابية.
-- **Turso/libSQL (SQLite سحابية)** في الإنتاج — قاعدة بيانات علائقية دائمة مستقلة عن استضافة التطبيق، والصور وإثباتات الدفع محفوظة داخلها فلا تضيع عند إعادة النشر أو نوم الخدمة. بدون متغيرات Turso يعمل النظام بقاعدة SQLite محلية للتطوير والاختبار.
+- **Cloudflare D1 (SQLite)** في الإنتاج الدائم على Workers — والصور وإثباتات الدفع محفوظة داخل القاعدة. يدعم أيضًا Turso/libSQL أو ملف SQLite محلي عند التشغيل على Node.
 - **واجهة SPA خفيفة (Vanilla JS)** — تحميل سريع، بدون خطوة بناء، Responsive للموبايل والتابلت والكمبيوتر، وضع ليلي/نهاري، عربي/إنجليزي.
 - **أمان**: كلمات مرور مشفرة بـ scrypt، جلسات HttpOnly، حماية CSRF، Rate Limiting، استعلامات مجهزة (Prepared Statements) ضد SQL Injection، تعقيم مخرجات ضد XSS، صلاحيات مفروضة في Backend لكل مسار إداري، Audit Log، إثباتات دفع في مجلد خاص لا يُخدَّم علنًا، ولا تُخزَّن بيانات بطاقات أبدًا.
 
@@ -25,14 +25,15 @@ node server.js          # أو npm start
 npm test
 ```
 
-## النشر الفعلي (Render + Turso — مجانًا وبدون بطاقة)
+## النشر الدائم (Cloudflare Workers + D1 — مجانًا وبدون بطاقة)
 
-1. أنشئ قاعدة بيانات على [Turso](https://turso.tech) (الخطة المجانية: 5GB) وانسخ رابطها `libsql://...` وتوكن الوصول.
-2. على [Render](https://render.com) أنشئ Web Service من مستودع GitHub (يوجد `render.yaml` جاهز: خطة Free، منطقة Frankfurt).
-3. اضبط متغيرات البيئة: `TURSO_DATABASE_URL` و`TURSO_AUTH_TOKEN` و`APP_URL=https://رابط-خدمتك.onrender.com` و`COOKIE_SECURE=1` و`APP_ENV=production`.
-4. افتح الرابط وأكمل معالج الإعداد الأول.
+الخطة المجانية دائمة ولا تنام: 100 ألف طلب يوميًا للواجهة البرمجية، وقاعدة D1 حتى 5GB، والملفات الثابتة بلا حد عملي.
 
-ملحوظة صادقة: خدمة Render المجانية تنام بعد 15 دقيقة بلا زيارات وتستيقظ في نحو دقيقة عند أول زيارة، لكن قاعدة البيانات والصور في Turso فلا يضيع شيء. أي استضافة Node أخرى (VPS/Docker) تعمل أيضًا بنفس متغيرات البيئة، و`Dockerfile` موجود.
+1. أنشئ حساب Cloudflare، ثم قاعدة D1 باسم `restaurant-platform` وضع `database_id` الخاص بها في `wrangler.toml`.
+2. اربط مستودع GitHub بـWorkers Builds (أمر النشر `npx wrangler deploy`) أو انشر يدويًا: `npm install && npx wrangler deploy`.
+3. افتح رابط `*.workers.dev` وأكمل معالج الإعداد الأول.
+
+بدائل مدعومة بنفس الكود: أي استضافة Node/VPS/Docker مع Turso (`TURSO_DATABASE_URL` + `TURSO_AUTH_TOKEN`) أو ملف SQLite محلي.
 
 ## متغيرات البيئة (اختيارية للربط الخارجي)
 

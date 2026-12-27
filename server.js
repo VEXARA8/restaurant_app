@@ -1,42 +1,71 @@
 'use strict';
-/* منصة مطعم متكاملة — Backend حقيقي (Node >= 22.5)
-   قاعدة بيانات Turso/libSQL (SQLite سحابية) عند ضبط TURSO_DATABASE_URL،
-   أو ملف SQLite محلي للتطوير والاختبار. جلسات آمنة وصلاحيات على الخادم. */
+/* منصة مطعم متكاملة — Backend حقيقي
+   الإنتاج الدائم: Cloudflare Workers + قاعدة D1. ويدعم أيضًا Turso/libSQL
+   أو ملف SQLite محلي عند التشغيل على Node. جلسات آمنة وصلاحيات على الخادم. */
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const net = require('node:net');
 const tls = require('node:tls');
-const { createClient } = require('@libsql/client');
+const { createClient: createWebClient } = require('@libsql/client/web'); /* بدون مكتبات أصلية: يعمل على Workers */
 const { AsyncLocalStorage } = require('node:async_hooks');
 
-const ROOT = __dirname;
+const ROOT = typeof __dirname !== 'undefined' ? __dirname : '/';
 const PUBLIC = path.join(ROOT, 'public');
 const DATA = process.env.DATA_DIR ? path.resolve(process.env.DATA_DIR) : path.join(ROOT, 'data');
-fs.mkdirSync(DATA, { recursive: true });
+try { fs.mkdirSync(DATA, { recursive: true }); } catch {} /* Workers: لا قرص محلي */
 const DB_FILE = path.join(DATA, 'restaurant.db');
-/* Turso في الإنتاج (قاعدة دائمة مستقلة عن استضافة التطبيق)، وملف محلي بدونه */
-const client = process.env.TURSO_DATABASE_URL
-  ? createClient({ url: process.env.TURSO_DATABASE_URL, authToken: process.env.TURSO_AUTH_TOKEN || undefined })
-  : createClient({ url: 'file:' + DB_FILE });
+/* قاعدة البيانات: D1 على Cloudflare Workers، أو Turso، أو ملف SQLite محلي */
+const d1 = () => globalThis.__RESTAURANT_D1__ || null;
+let client = null;
+function libsql() {
+  if (!client) {
+    if (process.env.TURSO_DATABASE_URL) {
+      client = createWebClient({ url: process.env.TURSO_DATABASE_URL, authToken: process.env.TURSO_AUTH_TOKEN || undefined });
+    } else {
+      /* ملف محلي على Node فقط — require ديناميكي حتى لا يدخل حزمة Workers */
+      const nodeRequire = eval('require');
+      client = nodeRequire('@libsql/client').createClient({ url: 'file:' + DB_FILE });
+    }
+  }
+  return client;
+}
 const txStore = new AsyncLocalStorage();
-const executor = () => txStore.getStore() || client;
+const executor = () => txStore.getStore() || libsql();
 const normArgs = args => args.map(a => a === undefined ? null : typeof a === 'boolean' ? (a ? 1 : 0) : a);
 const db = {
   prepare(sql) {
     return {
-      async get(...args) { const r = await executor().execute({ sql, args: normArgs(args) }); return r.rows[0]; },
-      async all(...args) { const r = await executor().execute({ sql, args: normArgs(args) }); return r.rows; },
-      async run(...args) { return executor().execute({ sql, args: normArgs(args) }); },
+      async get(...args) {
+        if (d1()) return (await d1().prepare(sql).bind(...normArgs(args)).first()) || undefined;
+        const r = await executor().execute({ sql, args: normArgs(args) }); return r.rows[0];
+      },
+      async all(...args) {
+        if (d1()) return (await d1().prepare(sql).bind(...normArgs(args)).all()).results;
+        const r = await executor().execute({ sql, args: normArgs(args) }); return r.rows;
+      },
+      async run(...args) {
+        if (d1()) return d1().prepare(sql).bind(...normArgs(args)).run();
+        return executor().execute({ sql, args: normArgs(args) });
+      },
     };
   },
-  async exec(sql) { await executor().executeMultiple(sql); },
+  async exec(sql) {
+    if (d1()) { await d1().exec(sql.replace(/\n/g, ' ')); return; }
+    await executor().executeMultiple(sql);
+  },
 };
 async function withTx(fn) {
-  const tx = await client.transaction('write');
+  if (d1()) return fn(); /* D1: كتابات متتابعة (لا معاملة تفاعلية) */
+  const tx = await libsql().transaction('write');
   try { const out = await txStore.run(tx, fn); await tx.commit(); return out; }
   catch (e) { try { await tx.rollback(); } catch {} throw e; }
+}
+let initPromise = null;
+function ensureInit() {
+  if (!initPromise) initPromise = initDb().catch(e => { initPromise = null; throw e; });
+  return initPromise;
 }
 
 const PORT = Number(process.env.PORT || 3000);
@@ -217,13 +246,25 @@ async function initDb() {
 }
 
 /* ---------------- Helpers ---------------- */
-function hashPassword(pw) {
-  const salt = crypto.randomBytes(16).toString('hex');
-  const hash = crypto.scryptSync(String(pw), salt, 64).toString('hex');
-  return salt + ':' + hash;
+const PBKDF2_ITER = 100000;
+async function pbkdf2(pw, saltHex, iter) {
+  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(String(pw)), 'PBKDF2', false, ['deriveBits']);
+  const bits = await crypto.subtle.deriveBits(
+    { name: 'PBKDF2', hash: 'SHA-256', salt: Buffer.from(saltHex, 'hex'), iterations: iter }, key, 256);
+  return Buffer.from(bits).toString('hex');
 }
-function verifyPassword(pw, stored) {
-  if (!stored || !stored.includes(':')) return false;
+async function hashPassword(pw) {
+  const salt = crypto.randomBytes(16).toString('hex');
+  return 'pbkdf2$' + PBKDF2_ITER + '$' + salt + '$' + await pbkdf2(pw, salt, PBKDF2_ITER);
+}
+async function verifyPassword(pw, stored) {
+  if (!stored) return false;
+  if (stored.startsWith('pbkdf2$')) {
+    const [, iter, salt, hash] = stored.split('$');
+    const test = await pbkdf2(pw, salt, Number(iter));
+    return test.length === hash.length && crypto.timingSafeEqual(Buffer.from(test), Buffer.from(hash));
+  }
+  if (!stored.includes(':')) return false; /* صيغة scrypt القديمة */
   const [salt, hash] = stored.split(':');
   const test = crypto.scryptSync(String(pw), salt, 64);
   return crypto.timingSafeEqual(test, Buffer.from(hash, 'hex'));
@@ -612,7 +653,7 @@ R('POST', '/api/setup', async (req, res, { body, send }) => {
   if (await db.prepare('SELECT 1 FROM users WHERE email=?').get(email)) bad('هذا البريد مسجل من قبل');
   const id = uid();
   await db.prepare('INSERT INTO users(id,name,email,phone,password_hash,email_verified,created_at) VALUES(?,?,?,?,?,1,?)')
-    .run(id, name, email, phone || null, hashPassword(body.password), now());
+    .run(id, name, email, phone || null, await hashPassword(body.password), now());
   const role = await db.prepare("SELECT id FROM roles WHERE slug='super_admin'").get();
   await db.prepare('INSERT INTO user_roles(user_id,role_id) VALUES(?,?)').run(id, role.id);
   if (body.restaurant_name_ar) await setSetting('restaurant_name_ar', str(body.restaurant_name_ar, 120));
@@ -679,7 +720,7 @@ R('POST', '/api/auth/register', async (req, res, { body, send }) => {
   if (await db.prepare('SELECT 1 FROM users WHERE phone=? AND deleted_at IS NULL').get(phone)) bad('رقم الهاتف مسجل من قبل');
   const id = uid();
   await db.prepare('INSERT INTO users(id,name,email,phone,password_hash,created_at) VALUES(?,?,?,?,?,?)')
-    .run(id, name, email, phone, hashPassword(body.password), now());
+    .run(id, name, email, phone, await hashPassword(body.password), now());
   const role = await db.prepare("SELECT id FROM roles WHERE slug='customer'").get();
   await db.prepare('INSERT INTO user_roles(user_id,role_id) VALUES(?,?)').run(id, role.id);
   const token = await makeToken(id, 'verify_email', 48);
@@ -693,7 +734,7 @@ R('POST', '/api/auth/login', async (req, res, { body, send }) => {
   if (!rateLimit('login:' + req.socket.remoteAddress, 20, 900e3)) throw new ApiError(429, 'محاولات دخول كثيرة، انتظر قليلًا');
   const ident = str(body.identifier, 160).toLowerCase();
   const u = await db.prepare('SELECT * FROM users WHERE (LOWER(email)=? OR phone=?) AND deleted_at IS NULL').get(ident, cleanPhone(body.identifier));
-  if (!u || !verifyPassword(body.password || '', u.password_hash)) throw new ApiError(401, 'بيانات الدخول غير صحيحة');
+  if (!u || !await verifyPassword(body.password || '', u.password_hash)) throw new ApiError(401, 'بيانات الدخول غير صحيحة');
   if (!u.is_active) throw new ApiError(403, 'هذا الحساب موقوف، تواصل مع الإدارة');
   if (await getSetting('require_email_verification') && !u.email_verified && !await isStaff(u))
     throw new ApiError(403, 'أكّد بريدك الإلكتروني أولًا من رابط التأكيد المرسل إليك');
@@ -725,7 +766,7 @@ R('POST', '/api/auth/reset', async (req, res, { body, send }) => {
   if (String(body.password || '').length < 8) bad('كلمة المرور 8 أحرف على الأقل');
   const userId = await consumeToken(body.token, 'reset_password');
   if (!userId) bad('رابط الاستعادة غير صالح أو منتهي');
-  await db.prepare('UPDATE users SET password_hash=? WHERE id=?').run(hashPassword(body.password), userId);
+  await db.prepare('UPDATE users SET password_hash=? WHERE id=?').run(await hashPassword(body.password), userId);
   await db.prepare('DELETE FROM sessions WHERE user_id=?').run(userId);
   send({ ok: true });
 });
@@ -751,7 +792,7 @@ R('POST', '/api/auth/phone/request', async (req, res, { body, send }) => {
   if (!u) {
     const id = uid();
     await db.prepare('INSERT INTO users(id,name,email,phone,password_hash,created_at) VALUES(?,?,?,?,?,?)')
-      .run(id, str(body.name, 120) || 'عميل', null, phone, hashPassword(crypto.randomBytes(24).toString('hex')), now());
+      .run(id, str(body.name, 120) || 'عميل', null, phone, await hashPassword(crypto.randomBytes(24).toString('hex')), now());
     const role = await db.prepare("SELECT id FROM roles WHERE slug='customer'").get();
     await db.prepare('INSERT INTO user_roles(user_id,role_id) VALUES(?,?)').run(id, role.id);
     u = await db.prepare('SELECT * FROM users WHERE id=?').get(id);
@@ -788,16 +829,16 @@ R('PUT', '/api/account/profile', async (req, res, { body, send }) => {
 });
 R('POST', '/api/account/password', async (req, res, { body, send }) => {
   const u = await requireUser(req);
-  if (!verifyPassword(body.current || '', u.password_hash)) bad('كلمة المرور الحالية غير صحيحة');
+  if (!await verifyPassword(body.current || '', u.password_hash)) bad('كلمة المرور الحالية غير صحيحة');
   if (String(body.next || '').length < 8) bad('كلمة المرور الجديدة 8 أحرف على الأقل');
-  await db.prepare('UPDATE users SET password_hash=? WHERE id=?').run(hashPassword(body.next), u.id);
+  await db.prepare('UPDATE users SET password_hash=? WHERE id=?').run(await hashPassword(body.next), u.id);
   await db.prepare('DELETE FROM sessions WHERE user_id=? AND token_hash<>?').run(u.id, sha(parseCookies(req).sid || ''));
   send({ ok: true });
 });
 R('POST', '/api/account/delete', async (req, res, { body, send }) => {
   const u = await requireUser(req);
   if (await isStaff(u)) bad('حسابات الموظفين تُدار من لوحة الإدارة');
-  if (!verifyPassword(body.password || '', u.password_hash)) bad('كلمة المرور غير صحيحة');
+  if (!await verifyPassword(body.password || '', u.password_hash)) bad('كلمة المرور غير صحيحة');
   const open = (await db.prepare("SELECT COUNT(*) c FROM orders WHERE user_id=? AND status NOT IN ('delivered','cancelled')").get(u.id)).c;
   if (open) bad('لديك طلبات جارية، انتظر اكتمالها قبل حذف الحساب');
   await db.prepare("UPDATE users SET deleted_at=?, name='حساب محذوف', email=NULL, phone=NULL, is_active=0 WHERE id=?").run(now(), u.id);
@@ -1356,7 +1397,7 @@ R('POST', '/api/admin/staff', async (req, res, { body, send }) => {
   }
   const id = uid();
   await db.prepare('INSERT INTO users(id,name,email,phone,password_hash,email_verified,created_at) VALUES(?,?,?,?,?,1,?)')
-    .run(id, name, email, phone || null, hashPassword(body.password), now());
+    .run(id, name, email, phone || null, await hashPassword(body.password), now());
   for (const rid of roleIds) await db.prepare('INSERT OR IGNORE INTO user_roles(user_id,role_id) VALUES(?,?)').run(id, rid);
   if (Array.isArray(body.permissions)) for (const p of body.permissions)
     if (PERMS.some(x => x[0] === p.key)) await db.prepare('INSERT OR REPLACE INTO user_permissions(user_id,permission_key,effect) VALUES(?,?,?)')
@@ -1376,7 +1417,7 @@ R('PUT', '/api/admin/staff/:id', async (req, res, { params, body, send }) => {
   }
   if (body.password) {
     if (String(body.password).length < 8) bad('كلمة المرور 8 أحرف على الأقل');
-    await db.prepare('UPDATE users SET password_hash=? WHERE id=?').run(hashPassword(body.password), u.id);
+    await db.prepare('UPDATE users SET password_hash=? WHERE id=?').run(await hashPassword(body.password), u.id);
     await db.prepare('DELETE FROM sessions WHERE user_id=?').run(u.id);
   }
   if (Array.isArray(body.role_ids)) {
@@ -1637,6 +1678,7 @@ const server = http.createServer(async (req, res) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   const send = obj => { if (!res.headersSent) { res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }); } res.end(JSON.stringify(obj)); };
   try {
+    if (pathname.startsWith('/api/') || pathname.startsWith('/uploads/') || pathname === '/sitemap.xml') await ensureInit();
     if (pathname.startsWith('/api/')) {
       let body = {};
       if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) body = await readBody(req);
@@ -1669,10 +1711,12 @@ const server = http.createServer(async (req, res) => {
       return res.end('<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">' +
         urls.map(u => '<url><loc>' + esc(base + u) + '</loc></url>').join('') + '</urlset>');
     }
-    const file = path.join(PUBLIC, pathname === '/' ? 'index.html' : pathname);
-    if (file.startsWith(PUBLIC) && fs.existsSync(file) && fs.statSync(file).isFile())
-      return serveFile(res, file, pathname === '/' ? 'no-cache' : 'public, max-age=3600');
-    return serveFile(res, path.join(PUBLIC, 'index.html'), 'no-cache');
+    try {
+      const file = path.join(PUBLIC, pathname === '/' ? 'index.html' : pathname);
+      if (file.startsWith(PUBLIC) && fs.existsSync(file) && fs.statSync(file).isFile())
+        return serveFile(res, file, pathname === '/' ? 'no-cache' : 'public, max-age=3600');
+      return serveFile(res, path.join(PUBLIC, 'index.html'), 'no-cache');
+    } catch { res.writeHead(404); return res.end('Not found'); }
   } catch (e) {
     if (res.headersSent) { try { res.end(); } catch {} return; }
     const status = e instanceof ApiError ? e.status : e.message === 'too_large' ? 413 : e.message === 'bad_json' ? 400 : 500;
@@ -1681,7 +1725,7 @@ const server = http.createServer(async (req, res) => {
     res.end(JSON.stringify({ error: status === 500 ? 'حدث خطأ غير متوقع، حاول مرة أخرى' : e.message }));
   }
 });
-if (require.main === module) {
+if (typeof require !== 'undefined' && typeof module !== 'undefined' && require.main === module) {
   initDb().then(async () => {
     const setup = await needsSetup();
     server.listen(PORT, () => console.log('🍽️ منصة المطعم تعمل على http://localhost:' + PORT +

@@ -243,6 +243,7 @@ async function initDb() {
   await db.exec(SCHEMA);
   await seedRoles();
   await seedPaymentMethods();
+  await expandMenuOnce();
 }
 
 /* ---------------- Helpers ---------------- */
@@ -580,48 +581,153 @@ async function whatsappMessage(o) {
   return L.join('\n');
 }
 
-/* ---------------- Starter menu (قائمة بداية اختيارية قابلة للتعديل والحذف بالكامل) ---------------- */
-async function seedStarterMenu() {
-  if ((await db.prepare('SELECT COUNT(*) c FROM categories').get()).c) return;
-  const cats = [
-    ['mains', 'الوجبات الرئيسية', 'Main Dishes', '🍔'], ['appetizers', 'المقبلات', 'Appetizers', '🥗'],
-    ['drinks', 'المشروبات', 'Drinks', '🥤'], ['desserts', 'الحلويات', 'Desserts', '🍰'],
-    ['family', 'الوجبات العائلية', 'Family Meals', '👨‍👩‍👧‍👦'], ['budget', 'الوجبات الاقتصادية', 'Budget Meals', '💰'],
-    ['seasonal', 'الموسمية', 'Seasonal', '🌿'],
-  ];
-  const catIds = {};
-  for (let i = 0; i < cats.length; i++) { const c = cats[i]; const id = uid(); catIds[c[0]] = id;
-    await db.prepare('INSERT INTO categories(id,slug,name_ar,name_en,icon,sort,is_active,created_at) VALUES(?,?,?,?,?,?,1,?)').run(id, c[0], c[1], c[2], c[3], i, now()); }
-  const img = id => 'https://images.unsplash.com/' + id + '?q=80&w=900&auto=format&fit=crop';
-  const prods = [
-    ['mains', 'برجر لحم كلاسيك', 'Classic Beef Burger', 'لحم بقري مشوي 180غ، جبن شيدر، خس، طماطم، صوص خاص في خبز بريوش محمّص.', 'Grilled 180g beef, cheddar, lettuce, tomato, house sauce in toasted brioche.', 145, 175, img('photo-1568901346375-23c9450c58cd'), 1, 1, 0, 'لحم بقري، جبن شيدر، خس، طماطم، بصل، مخلل', 'بصل، مخلل، طماطم'],
-    ['mains', 'بيتزا مارجريتا', 'Margherita Pizza', 'عجينة مخمّرة 48 ساعة، صلصة طماطم سان مارزانو، موزاريلا طازجة وريحان.', '48-hour dough, San Marzano tomato, fresh mozzarella and basil.', 165, 0, img('photo-1513104890138-7c749659a591'), 1, 1, 0, 'عجينة، طماطم، موزاريلا، ريحان', 'ريحان'],
-    ['mains', 'مشويات مشكلة', 'Mixed Grill', 'كفتة وكباب وشيش طاووق على الفحم مع أرز بسمتي وسلطة وطحينة.', 'Charcoal kofta, kebab and shish tawook with basmati rice, salad and tahini.', 320, 380, img('photo-1555939594-58d7cb561ad1'), 1, 0, 0, 'لحم، دجاج، أرز، سلطة، طحينة', 'بصل مشوي'],
-    ['mains', 'باستا ألفريدو بالدجاج', 'Chicken Alfredo Pasta', 'فيتوتشيني بصوص الكريمة والبارميزان وقطع دجاج مشوية ومشروم.', 'Fettuccine in cream parmesan sauce with grilled chicken and mushrooms.', 175, 0, img('photo-1621996346565-e3dbc646d9a9'), 0, 0, 1, 'باستا، كريمة، دجاج، مشروم، بارميزان', 'مشروم'],
-    ['appetizers', 'سلطة سيزر', 'Caesar Salad', 'خس روماني، صوص سيزر، بارميزان وكروتون محمّص.', 'Romaine, Caesar dressing, parmesan and toasted croutons.', 85, 0, img('photo-1512621776951-a57141f2eefd'), 0, 1, 0, 'خس، بارميزان، كروتون', 'كروتون'],
-    ['appetizers', 'بطاطس مقرمشة بالبهارات', 'Crispy Seasoned Fries', 'بطاطس ذهبية مقرمشة بخلطة بهارات خاصة وصوص جبن.', 'Golden crispy fries with house spices and cheese sauce.', 55, 70, img('photo-1573080496219-bb080dd4f877'), 0, 1, 0, 'بطاطس، بهارات، صوص جبن', 'بهارات حارة'],
-    ['appetizers', 'شوربة عدس', 'Lentil Soup', 'شوربة عدس دافئة بالكمون والليمون مع خبز محمّص.', 'Warm lentil soup with cumin and lemon, served with toasted bread.', 45, 0, img('photo-1547592166-23ac45744acd'), 0, 0, 0, 'عدس، بصل، جزر، كمون', ''],
-    ['drinks', 'عصير برتقال طازج', 'Fresh Orange Juice', 'برتقال معصور لحظة الطلب بدون سكر مضاف.', 'Freshly squeezed oranges, no added sugar.', 50, 0, img('photo-1600271886742-f049cd451bba'), 0, 1, 0, 'برتقال طبيعي', ''],
-    ['drinks', 'موهيتو ليمون ونعناع', 'Lemon Mint Mojito', 'ليمون ونعناع طازج مع صودا وثلج مجروش.', 'Fresh lemon and mint with soda and crushed ice.', 60, 75, img('photo-1551538827-9c037cb4f32a'), 0, 0, 1, 'ليمون، نعناع، صودا', 'نعناع'],
-    ['desserts', 'تشيز كيك فراولة', 'Strawberry Cheesecake', 'تشيز كيك كريمي على قاعدة بسكويت مع صوص فراولة طبيعي.', 'Creamy cheesecake on biscuit base with natural strawberry sauce.', 90, 0, img('photo-1551024506-0bccd828d307'), 1, 1, 0, 'جبن كريمي، بسكويت، فراولة', ''],
-    ['family', 'وجبة عائلية مشويات', 'Family Grill Feast', 'كيلو مشويات مشكلة + أرز عائلي + 4 سلطات + خبز ومشروبات.', '1kg mixed grill + family rice + 4 salads + bread and drinks.', 749, 899, img('photo-1555939594-58d7cb561ad1'), 1, 1, 0, 'مشويات، أرز، سلطات، مشروبات', ''],
-    ['budget', 'ساندويتش شاورما دجاج', 'Chicken Shawarma Sandwich', 'شاورما دجاج متبلة مع ثومية ومخلل وبطاطس في خبز صاج.', 'Marinated chicken shawarma with garlic sauce, pickles and fries in saj bread.', 65, 0, img('photo-1529006557810-274b9b2fc783'), 0, 1, 0, 'دجاج، ثومية، مخلل، بطاطس', 'مخلل، ثومية'],
-    ['seasonal', 'فتة موسمية خاصة', 'Seasonal Fatta Special', 'طبق الموسم: فتة باللحم الموزة وصوص الطماطم والثوم والخل.', 'Season special: fatta with beef shank, tomato garlic vinegar sauce.', 210, 250, img('photo-1541518763669-27fef04b14ea'), 1, 0, 1, 'أرز، خبز محمص، لحم موزة، صلصة', 'ثوم'],
-  ];
-  for (let i = 0; i < prods.length; i++) { const p = prods[i];
-    const id = uid();
-    await db.prepare(`INSERT INTO products(id,category_id,name_ar,name_en,desc_ar,desc_en,price,compare_price,image,is_featured,is_bestseller,is_new,ingredients_ar,removable_ar,prep_minutes,sort,created_at,updated_at)
-      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?, ?,?,?)`).run(id, catIds[p[0]], p[1], p[2], p[3], p[4], p[5], p[6] || null, p[7], p[8], p[9], p[10], p[11], p[12], 15 + (i % 4) * 5, i, now(), now());
-    const insO = db.prepare('INSERT INTO product_options(id,product_id,kind,name_ar,name_en,price_delta,is_default,sort) VALUES(?,?,?,?,?,?,?,?)');
-    if (['mains', 'family'].includes(p[0])) {
-      await insO.run(uid(), id, 'size', 'وسط', 'Regular', 0, 1, 0);
-      await insO.run(uid(), id, 'size', 'كبير', 'Large', Math.round(p[5] * 0.35), 0, 1);
-    }
+/* ---------------- قائمة بداية موسعة (اختيارية، قابلة للتعديل والحذف بالكامل من الإدارة) ---------------- */
+const MENU_CATS = [
+  ["grill", "المشويات", "Grills", "🔥"],
+  ["mains", "أطباق رئيسية", "Main Dishes", "🍽️"],
+  ["pizza", "بيتزا وفطير", "Pizza & Pies", "🍕"],
+  ["burgers", "برجر وساندويتشات", "Burgers & Sandwiches", "🍔"],
+  ["pasta", "باستا", "Pasta", "🍝"],
+  ["appetizers", "مقبلات وسلطات", "Starters & Salads", "🥗"],
+  ["soups", "شوربات", "Soups", "🍲"],
+  ["sides", "أطباق جانبية", "Sides", "🍟"],
+  ["family", "وجبات عائلية", "Family Meals", "👨‍👩‍👧‍👦"],
+  ["kids", "وجبات أطفال", "Kids Meals", "🧒"],
+  ["breakfast", "فطار", "Breakfast", "🍳"],
+  ["budget", "وجبات اقتصادية", "Budget Meals", "💰"],
+  ["seasonal", "الموسمية", "Seasonal", "🌿"],
+  ["desserts", "حلويات", "Desserts", "🍰"],
+  ["juices", "عصائر ومشروبات باردة", "Juices & Cold Drinks", "🥤"],
+  ["hot", "مشروبات ساخنة", "Hot Drinks", "☕"],
+];
+/* [قسم، عربي، إنجليزي، وصف عربي، وصف إنجليزي، سعر، قبل الخصم، صورة، مميز، الأكثر مبيعًا، جديد، مكونات، قابل للإزالة، دقائق] */
+const MENU_ITEMS = [
+  ["grill", "مشويات مشكلة", "Mixed Grill", "كفتة وكباب وشيش طاووق على الفحم مع أرز بسمتي وسلطة وطحينة.", "Charcoal kofta, kebab and shish tawook with basmati rice, salad and tahini.", 320, 380, "1555939594-58d7cb561ad1", 1, 1, 0, "لحم، دجاج، أرز، سلطة، طحينة", "بصل مشوي", 30],
+  ["grill", "كفتة على الفحم", "Charcoal Kofta", "كفتة لحم متبلة على الفحم مع خبز بلدي وطحينة وسلطة.", "Seasoned beef kofta over charcoal with baladi bread, tahini and salad.", 240, 0, "1544025162-d76694265947", 0, 1, 0, "لحم بقري، بقدونس، بصل، بهارات", "بصل", 25],
+  ["grill", "كباب لحم", "Beef Kebab", "قطع لحم متبلة ومشوية على الفحم تقدم مع أرز وسلطة.", "Marinated beef cubes grilled over charcoal, served with rice and salad.", 340, 390, "1558030006-450675393462", 1, 0, 0, "لحم بقري، أرز، سلطة", "بصل مشوي", 30],
+  ["grill", "شيش طاووق", "Shish Tawook", "مكعبات دجاج متبلة بالزبادي والليمون مع ثومية وبطاطس.", "Chicken cubes marinated in yogurt and lemon with garlic sauce and fries.", 210, 0, "1603360946369-dc9bb6258143", 0, 1, 0, "دجاج، زبادي، ليمون، ثومية", "ثومية", 25],
+  ["grill", "ريش ضأن مشوية", "Grilled Lamb Chops", "ريش ضأن على الفحم مع خضار مشوي وصلصة نعناع.", "Charcoal lamb chops with grilled vegetables and mint sauce.", 420, 0, "1546833999-b9f581a1996d", 1, 0, 1, "ضأن، خضار، نعناع", "", 35],
+  ["grill", "فراخ مشوية على الفحم", "Charcoal Grilled Chicken", "نصف فرخة متبلة ومشوية على الفحم مع أرز وسلطة وطحينة.", "Half marinated chicken over charcoal with rice, salad and tahini.", 230, 260, "1504674900247-0877df9cc836", 0, 1, 0, "دجاج، أرز، سلطة، طحينة", "", 30],
+  ["mains", "فتة موسمية خاصة", "Seasonal Fatta Special", "طبق الموسم: فتة باللحم الموزة وصوص الطماطم والثوم والخل.", "Season special: fatta with beef shank, tomato garlic vinegar sauce.", 210, 250, "1541518763669-27fef04b14ea", 1, 0, 1, "أرز، خبز محمص، لحم موزة، صلصة", "ثوم", 25],
+  ["mains", "محشي مشكل", "Mixed Mahshi", "محشي كرنب وورق عنب وكوسة بخلطة أرز متبلة.", "Cabbage, vine leaves and zucchini stuffed with seasoned rice.", 160, 0, "1512058564366-18510be2db19", 0, 1, 0, "أرز، كرنب، ورق عنب، كوسة، خضرة", "", 30],
+  ["mains", "ملوخية بالفراخ", "Molokhia with Chicken", "ملوخية خضراء بالثوم والكزبرة مع فراخ وأرز أبيض.", "Green molokhia with garlic and coriander, chicken and white rice.", 180, 0, "1606491956689-2ea866880c84", 0, 1, 0, "ملوخية، دجاج، أرز، ثوم", "ثوم", 25],
+  ["mains", "سمك فيليه مقلي", "Fried Fish Fillet", "فيليه سمك مقرمش مع أرز صيادية وسلطة وطحينة.", "Crispy fish fillet with sayadia rice, salad and tahini.", 260, 0, "1467003909585-2f8a72700288", 1, 0, 0, "سمك، أرز، سلطة، طحينة", "", 25],
+  ["mains", "طاجن لحم بالخضار", "Beef Vegetable Tagine", "قطع لحم مطهية على مهل مع خضار الموسم في طاجن فخار.", "Slow-cooked beef with seasonal vegetables in a clay tagine.", 280, 320, "1432139555190-58524dae6a55", 0, 0, 1, "لحم، بطاطس، جزر، بصل، طماطم", "", 35],
+  ["mains", "كشري مصري", "Egyptian Koshary", "أرز وعدس ومكرونة وحمص وبصل محمر وصلصة طماطم ودقة.", "Rice, lentils, pasta, chickpeas, fried onions and tomato sauce.", 75, 90, "1512058564366-18510be2db19", 0, 1, 0, "أرز، عدس، مكرونة، حمص، بصل", "شطة، دقة", 15],
+  ["pizza", "بيتزا مارجريتا", "Margherita Pizza", "عجينة مخمّرة، صلصة طماطم، موزاريلا طازجة وريحان.", "Slow dough, tomato sauce, fresh mozzarella and basil.", 165, 0, "1513104890138-7c749659a591", 1, 1, 0, "عجينة، طماطم، موزاريلا، ريحان", "ريحان", 20],
+  ["pizza", "بيتزا بيبروني", "Pepperoni Pizza", "بيبروني بقري وموزاريلا وصلصة طماطم على عجينة رقيقة.", "Beef pepperoni, mozzarella and tomato sauce on thin dough.", 220, 250, "1565299624946-b28f40a0ae38", 0, 1, 0, "عجينة، بيبروني، موزاريلا، طماطم", "", 20],
+  ["pizza", "بيتزا خضار", "Veggie Pizza", "فلفل ومشروم وبصل وزيتون وموزاريلا.", "Peppers, mushrooms, onions, olives and mozzarella.", 180, 0, "1574071318508-1cdbab80d002", 0, 0, 0, "عجينة، خضار، موزاريلا، زيتون", "بصل، زيتون", 20],
+  ["pizza", "بيتزا فراخ باربكيو", "BBQ Chicken Pizza", "فراخ مشوية وصوص باربكيو وبصل أحمر وموزاريلا.", "Grilled chicken, barbecue sauce, red onion and mozzarella.", 235, 0, "1565299624946-b28f40a0ae38", 1, 0, 1, "عجينة، دجاج، باربكيو، موزاريلا", "بصل", 22],
+  ["pizza", "فطيرة مشكل جبن", "Mixed Cheese Pie", "فطيرة شرقية بحشو جبن مشكل على الصاج.", "Eastern pie filled with mixed cheeses, baked on the saj.", 130, 150, "1574071318508-1cdbab80d002", 0, 1, 0, "عجينة، جبن مشكل", "", 18],
+  ["burgers", "برجر لحم كلاسيك", "Classic Beef Burger", "لحم بقري مشوي 180غ، جبن شيدر، خس، طماطم، صوص خاص في خبز بريوش محمّص.", "Grilled 180g beef, cheddar, lettuce, tomato, house sauce in toasted brioche.", 145, 175, "1568901346375-23c9450c58cd", 1, 1, 0, "لحم بقري، جبن شيدر، خس، طماطم، بصل، مخلل", "بصل، مخلل، طماطم", 15],
+  ["burgers", "برجر دبل سماش", "Double Smash Burger", "قطعتا لحم سماش وجبن أمريكي وصوص خاص ومخلل.", "Two smashed patties, American cheese, house sauce and pickles.", 195, 0, "1553979459-d2229ba7433b", 1, 1, 1, "لحم بقري، جبن، مخلل، صوص خاص", "مخلل، بصل", 15],
+  ["burgers", "ساندويتش فراخ مقرمشة", "Crispy Chicken Sandwich", "صدر فراخ مقرمش مع خس وصوص عسل وخردل.", "Crispy chicken breast with lettuce and honey mustard.", 125, 145, "1571091718767-18b5b1457add", 0, 1, 0, "دجاج، خس، صوص عسل وخردل", "خس", 15],
+  ["burgers", "ساندويتش شاورما دجاج", "Chicken Shawarma Sandwich", "شاورما دجاج متبلة مع ثومية ومخلل وبطاطس في خبز صاج.", "Marinated chicken shawarma with garlic sauce, pickles and fries in saj bread.", 65, 0, "1529006557810-274b9b2fc783", 0, 1, 0, "دجاج، ثومية، مخلل، بطاطس", "مخلل، ثومية", 12],
+  ["burgers", "ساندويتش شاورما لحم", "Beef Shawarma Sandwich", "شاورما لحم مع طحينة وبصل وبقدونس وطماطم.", "Beef shawarma with tahini, onion, parsley and tomato.", 85, 95, "1529006557810-274b9b2fc783", 0, 0, 0, "لحم، طحينة، بصل، بقدونس", "بصل", 12],
+  ["burgers", "برجر مشروم وسويس", "Mushroom Swiss Burger", "لحم مشوي ومشروم سوتيه وجبن سويسري وصوص ثوم.", "Grilled beef, sauteed mushrooms, Swiss cheese and garlic sauce.", 175, 0, "1550547660-d9450f859349", 0, 0, 1, "لحم بقري، مشروم، جبن سويسري", "مشروم", 16],
+  ["pasta", "باستا ألفريدو بالدجاج", "Chicken Alfredo Pasta", "فيتوتشيني بصوص الكريمة والبارميزان وقطع دجاج مشوية ومشروم.", "Fettuccine in cream parmesan sauce with grilled chicken and mushrooms.", 175, 0, "1621996346565-e3dbc646d9a9", 0, 1, 0, "باستا، كريمة، دجاج، مشروم، بارميزان", "مشروم", 18],
+  ["pasta", "باستا أرابياتا حارة", "Spicy Arrabbiata Pasta", "بيني بصوص طماطم حار وثوم وريحان.", "Penne in spicy tomato sauce with garlic and basil.", 130, 150, "1563379926898-05f4575a45d8", 0, 0, 0, "باستا، طماطم، شطة، ثوم، ريحان", "شطة", 15],
+  ["pasta", "باستا سي فود", "Seafood Pasta", "جمبري وكاليماري بصوص طماطم خفيف أو كريمة.", "Shrimp and calamari in light tomato or cream sauce.", 265, 0, "1473093295043-cdd812d0e601", 1, 0, 0, "باستا، جمبري، كاليماري، كريمة", "", 20],
+  ["pasta", "مكرونة بشاميل", "Macarona Bechamel", "مكرونة باللحم المفروم وصوص البشاميل وجبن على الوجه.", "Pasta with minced beef, bechamel sauce and cheese on top.", 150, 170, "1621996346565-e3dbc646d9a9", 0, 1, 0, "مكرونة، لحم مفروم، بشاميل، جبن", "", 22],
+  ["appetizers", "سلطة سيزر", "Caesar Salad", "خس روماني، صوص سيزر، بارميزان وكروتون محمّص.", "Romaine, Caesar dressing, parmesan and toasted croutons.", 85, 0, "1512621776951-a57141f2eefd", 0, 1, 0, "خس، بارميزان، كروتون", "كروتون", 10],
+  ["appetizers", "سلطة بلدي", "Baladi Salad", "طماطم وخيار وبصل وبقدونس بزيت الزيتون والليمون.", "Tomato, cucumber, onion and parsley with olive oil and lemon.", 45, 0, "1546069901-ba9599a7e63c", 0, 0, 0, "طماطم، خيار، بصل، بقدونس", "بصل", 8],
+  ["appetizers", "حمص بالطحينة", "Hummus with Tahini", "حمص مهروس بالطحينة والليمون وزيت الزيتون مع خبز.", "Mashed chickpeas with tahini, lemon and olive oil, served with bread.", 60, 0, "1546069901-ba9599a7e63c", 0, 1, 0, "حمص، طحينة، ليمون", "", 8],
+  ["appetizers", "بابا غنوج", "Baba Ghanoush", "باذنجان مشوي بالطحينة والثوم والرمان.", "Grilled eggplant with tahini, garlic and pomegranate.", 55, 65, "1546069901-ba9599a7e63c", 0, 0, 1, "باذنجان، طحينة، ثوم، رمان", "ثوم", 8],
+  ["appetizers", "سمبوسك جبن", "Cheese Sambousek", "سمبوسك مقرمش محشو جبن، 6 قطع.", "Crispy cheese-filled sambousek, 6 pieces.", 70, 0, "1603360946369-dc9bb6258143", 0, 1, 0, "عجينة، جبن", "", 12],
+  ["appetizers", "كبة مقلية", "Fried Kibbeh", "كبة لحم مقلية، 4 قطع، مع صوص زبادي بالنعناع.", "Fried beef kibbeh, 4 pieces, with mint yogurt sauce.", 95, 0, "1544025162-d76694265947", 0, 0, 0, "لحم، برغل، بصل، صنوبر", "", 15],
+  ["soups", "شوربة عدس", "Lentil Soup", "شوربة عدس دافئة بالكمون والليمون مع خبز محمّص.", "Warm lentil soup with cumin and lemon, served with toasted bread.", 45, 0, "1547592166-23ac45744acd", 0, 1, 0, "عدس، بصل، جزر، كمون", "", 10],
+  ["soups", "شوربة مشروم بالكريمة", "Cream Mushroom Soup", "مشروم طازج بالكريمة والزعتر.", "Fresh mushrooms with cream and thyme.", 70, 0, "1547592180-85f173990554", 0, 0, 0, "مشروم، كريمة، زعتر", "", 10],
+  ["soups", "شوربة فراخ بالشعيرية", "Chicken Vermicelli Soup", "مرقة فراخ بالشعيرية والخضار.", "Chicken broth with vermicelli and vegetables.", 60, 70, "1547592180-85f173990554", 0, 1, 0, "دجاج، شعيرية، جزر، كرفس", "", 10],
+  ["soups", "شوربة طماطم مشوية", "Roasted Tomato Soup", "طماطم مشوية بالريحان تقدم مع توست جبن.", "Roasted tomatoes with basil, served with cheese toast.", 55, 0, "1547592166-23ac45744acd", 0, 0, 1, "طماطم، ريحان، كريمة", "", 10],
+  ["sides", "بطاطس مقرمشة بالبهارات", "Crispy Seasoned Fries", "بطاطس ذهبية مقرمشة بخلطة بهارات خاصة وصوص جبن.", "Golden crispy fries with house spices and cheese sauce.", 55, 70, "1573080496219-bb080dd4f877", 0, 1, 0, "بطاطس، بهارات، صوص جبن", "بهارات حارة", 10],
+  ["sides", "بطاطس ويدجز", "Potato Wedges", "ويدجز بطاطس بقشرها مع صوص ثوم.", "Skin-on potato wedges with garlic sauce.", 60, 0, "1541592106381-b31e9677c0e5", 0, 0, 0, "بطاطس، بهارات، صوص ثوم", "", 12],
+  ["sides", "أرز بسمتي", "Basmati Rice", "أرز بسمتي مبهر بالهيل والقرفة.", "Basmati rice seasoned with cardamom and cinnamon.", 40, 0, "1512058564366-18510be2db19", 0, 0, 0, "أرز بسمتي، هيل، قرفة", "", 10],
+  ["sides", "خضار سوتيه", "Sauteed Vegetables", "خضار موسمي سوتيه بزيت الزيتون والثوم.", "Seasonal vegetables sauteed in olive oil and garlic.", 50, 0, "1546069901-ba9599a7e63c", 0, 0, 0, "خضار موسمي، ثوم، زيت زيتون", "ثوم", 10],
+  ["sides", "عيش بلدي إضافي", "Extra Baladi Bread", "رغيفان عيش بلدي ساخن.", "Two warm baladi bread loaves.", 15, 0, "1504674900247-0877df9cc836", 0, 0, 0, "دقيق قمح", "", 5],
+  ["family", "وجبة عائلية مشويات", "Family Grill Feast", "كيلو مشويات مشكلة + أرز عائلي + 4 سلطات + خبز ومشروبات.", "1kg mixed grill + family rice + 4 salads + bread and drinks.", 749, 899, "1555939594-58d7cb561ad1", 1, 1, 0, "مشويات، أرز، سلطات، مشروبات", "", 45],
+  ["family", "صينية فراخ عائلية", "Family Chicken Tray", "فرختان مشويتان مع أرز وبطاطس وسلطات ومشروبات.", "Two grilled chickens with rice, fries, salads and drinks.", 620, 720, "1504674900247-0877df9cc836", 0, 1, 0, "دجاج، أرز، بطاطس، سلطات", "", 45],
+  ["family", "عرض البيتزا العائلي", "Family Pizza Deal", "بيتزتان كبيرتان وبطاطس عائلية ومشروب لتر.", "Two large pizzas, family fries and a litre drink.", 520, 620, "1513104890138-7c749659a591", 1, 0, 1, "بيتزا، بطاطس، مشروب", "", 30],
+  ["kids", "وجبة أطفال ناجتس", "Kids Nuggets Meal", "ناجتس فراخ وبطاطس وعصير صغير.", "Chicken nuggets, fries and a small juice.", 95, 110, "1571091718767-18b5b1457add", 0, 1, 0, "دجاج، بطاطس، عصير", "", 12],
+  ["kids", "وجبة أطفال ميني برجر", "Kids Mini Burger Meal", "ميني برجر لحم وبطاطس وعصير صغير.", "Mini beef burger, fries and a small juice.", 110, 0, "1568901346375-23c9450c58cd", 0, 0, 0, "لحم بقري، جبن، بطاطس، عصير", "مخلل", 12],
+  ["kids", "مكرونة أطفال بالصلصة", "Kids Pasta with Sauce", "مكرونة بصوص طماطم خفيف وجبن مبشور.", "Pasta in light tomato sauce with grated cheese.", 70, 0, "1563379926898-05f4575a45d8", 0, 0, 1, "مكرونة، طماطم، جبن", "", 12],
+  ["breakfast", "فول بالزيت الحار", "Foul with Spicy Oil", "فول مدمس بالطحينة والزيت الحار وخبز بلدي.", "Fava beans with tahini and spicy oil, baladi bread.", 45, 0, "1533089860892-a7c6f0a88666", 0, 1, 0, "فول، طحينة، ليمون، زيت حار", "زيت حار", 10],
+  ["breakfast", "طعمية سخنة", "Hot Falafel", "طعمية مقرمشة بالسمسم مع طحينة وسلطة وخبز.", "Crispy sesame falafel with tahini, salad and bread.", 40, 50, "1525351484163-7529414344d8", 0, 1, 0, "فول مدشوش، خضرة، سمسم", "", 10],
+  ["breakfast", "بيض بالبسطرمة", "Eggs with Pastrami", "بيض مقلي بالبسطرمة يقدم مع خبز وجبن.", "Fried eggs with pastrami, served with bread and cheese.", 85, 0, "1525351484163-7529414344d8", 0, 0, 0, "بيض، بسطرمة، جبن", "", 10],
+  ["breakfast", "فطير مشلتت بالعسل", "Feteer with Honey", "فطير مشلتت بالسمن البلدي مع عسل وجبن قريش.", "Flaky feteer with ghee, honey and cottage cheese.", 110, 130, "1484723091739-30a097e8f929", 1, 1, 0, "دقيق، سمن بلدي، عسل، جبن قريش", "", 20],
+  ["breakfast", "أومليت خضار", "Veggie Omelette", "أومليت بالفلفل والطماطم والجبن مع توست.", "Omelette with peppers, tomato and cheese, with toast.", 65, 0, "1533089860892-a7c6f0a88666", 0, 0, 1, "بيض، فلفل، طماطم، جبن", "فلفل", 10],
+  ["budget", "وجبة اليوم الاقتصادية", "Budget Meal of the Day", "طبق رئيسي مع أرز وسلطة ومشروب بسعر موفر.", "Main dish with rice, salad and a drink at a saving price.", 99, 130, "1504674900247-0877df9cc836", 0, 1, 0, "طبق رئيسي، أرز، سلطة، مشروب", "", 20],
+  ["budget", "ساندويتش بطاطس سوري", "Syrian Potato Sandwich", "بطاطس مقلية وثومية ومخلل في خبز صاج.", "Fries, garlic sauce and pickles in saj bread.", 40, 0, "1529006557810-274b9b2fc783", 0, 0, 0, "بطاطس، ثومية، مخلل", "مخلل، ثومية", 8],
+  ["seasonal", "طاجن بامية باللحم", "Okra Beef Tagine", "بامية باللحم وصلصة الطماطم تقدم مع أرز.", "Okra with beef in tomato sauce, served with rice.", 230, 0, "1606491956689-2ea866880c84", 0, 0, 1, "بامية، لحم، طماطم، أرز", "", 30],
+  ["desserts", "تشيز كيك فراولة", "Strawberry Cheesecake", "تشيز كيك كريمي على قاعدة بسكويت مع صوص فراولة طبيعي.", "Creamy cheesecake on biscuit base with natural strawberry sauce.", 90, 0, "1551024506-0bccd828d307", 1, 1, 0, "جبن كريمي، بسكويت، فراولة", "", 8],
+  ["desserts", "أم علي بالمكسرات", "Om Ali with Nuts", "أم علي باللبن والقشطة والمكسرات.", "Om Ali with milk, cream and nuts.", 75, 90, "1558961363-fa8fdf82db35", 0, 1, 0, "رقاق، لبن، قشطة، مكسرات", "مكسرات", 12],
+  ["desserts", "كنافة نابلسية", "Nabulsi Kunafa", "كنافة بالجبن العكاوي والقطر والفستق.", "Kunafa with Akkawi cheese, syrup and pistachio.", 95, 0, "1558961363-fa8fdf82db35", 1, 1, 0, "كنافة، جبن عكاوي، قطر، فستق", "فستق", 15],
+  ["desserts", "براونيز بالشوكولاتة", "Chocolate Brownies", "براونيز شوكولاتة دافئ مع آيس كريم فانيليا.", "Warm chocolate brownie with vanilla ice cream.", 80, 0, "1565958011703-44f9829ba187", 0, 0, 1, "شوكولاتة، زبدة، بيض، آيس كريم", "", 10],
+  ["desserts", "آيس كريم مشكل", "Mixed Ice Cream", "ثلاث بولات آيس كريم من اختيارك.", "Three scoops of ice cream of your choice.", 65, 0, "1563805042-7684c019e1cb", 0, 0, 0, "لبن، كريمة، سكر", "", 5],
+  ["desserts", "رز بلبن", "Rice Pudding", "رز بلبن كريمي بالمستكة والمكسرات.", "Creamy rice pudding with mastic and nuts.", 50, 60, "1488477181946-6428a0291777", 0, 1, 0, "أرز، لبن، مستكة، مكسرات", "مكسرات", 8],
+  ["juices", "عصير برتقال طازج", "Fresh Orange Juice", "برتقال معصور لحظة الطلب بدون سكر مضاف.", "Freshly squeezed oranges, no added sugar.", 50, 0, "1600271886742-f049cd451bba", 0, 1, 0, "برتقال طبيعي", "", 5],
+  ["juices", "موهيتو ليمون ونعناع", "Lemon Mint Mojito", "ليمون ونعناع طازج مع صودا وثلج مجروش.", "Fresh lemon and mint with soda and crushed ice.", 60, 75, "1551538827-9c037cb4f32a", 0, 1, 1, "ليمون، نعناع، صودا", "نعناع", 5],
+  ["juices", "عصير مانجو", "Mango Juice", "مانجو طبيعية مركزة.", "Thick natural mango juice.", 65, 0, "1621506289937-a8e4df240d0b", 0, 1, 0, "مانجو طبيعية", "", 5],
+  ["juices", "عصير فراولة باللبن", "Strawberry Milk Juice", "فراولة طازجة مع لبن وعسل.", "Fresh strawberries with milk and honey.", 60, 0, "1621506289937-a8e4df240d0b", 0, 0, 0, "فراولة، لبن، عسل", "عسل", 5],
+  ["juices", "ليموناضة بالنعناع", "Mint Lemonade", "ليموناضة منعشة بالنعناع الطازج.", "Refreshing lemonade with fresh mint.", 45, 55, "1551538827-9c037cb4f32a", 0, 0, 0, "ليمون، نعناع، سكر", "نعناع", 5],
+  ["juices", "مياه معدنية", "Mineral Water", "زجاجة مياه معدنية 600 مل.", "600ml bottle of mineral water.", 15, 0, "1548839140-29a749e1cf4d", 0, 0, 0, "مياه معدنية", "", 2],
+  ["hot", "قهوة تركي", "Turkish Coffee", "قهوة تركي على الرمال، سادة أو مظبوط أو زيادة.", "Turkish coffee brewed on sand, your sweetness level.", 35, 0, "1541167760496-1628856ab772", 0, 1, 0, "بن تركي", "", 5],
+  ["hot", "كابتشينو", "Cappuccino", "إسبريسو مع لبن مبخر ورغوة وكاكاو.", "Espresso with steamed milk, foam and cocoa.", 55, 65, "1572442388796-11668a67e53d", 0, 1, 0, "إسبريسو، لبن، كاكاو", "كاكاو", 5],
+  ["hot", "لاتيه", "Cafe Latte", "إسبريسو ولبن مبخر بطبقة رغوة خفيفة.", "Espresso and steamed milk with a light foam layer.", 55, 0, "1541167760496-1628856ab772", 0, 0, 0, "إسبريسو، لبن", "", 5],
+  ["hot", "شاي بالنعناع", "Mint Tea", "شاي أحمر بالنعناع الطازج.", "Black tea with fresh mint.", 25, 0, "1556679343-c7306c1976bc", 0, 1, 0, "شاي، نعناع", "نعناع", 5],
+  ["hot", "هوت شوكليت", "Hot Chocolate", "شوكولاتة ساخنة باللبن والكريمة.", "Hot chocolate with milk and cream.", 60, 0, "1509042239860-f550ce710b93", 0, 0, 1, "شوكولاتة، لبن، كريمة", "كريمة", 6],
+];
+
+const menuImg = id => 'https://images.unsplash.com/photo-' + id + '?q=80&w=900&auto=format&fit=crop';
+async function insertMenuItem(catId, p, sort) {
+  const id = uid();
+  await db.prepare(`INSERT INTO products(id,category_id,name_ar,name_en,desc_ar,desc_en,price,compare_price,image,is_featured,is_bestseller,is_new,ingredients_ar,removable_ar,prep_minutes,sort,created_at,updated_at)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(id, catId, p[1], p[2], p[3], p[4], p[5], p[6] || null, menuImg(p[7]), p[8], p[9], p[10], p[11], p[12], p[13], sort, now(), now());
+  const insO = db.prepare('INSERT INTO product_options(id,product_id,kind,name_ar,name_en,price_delta,is_default,sort) VALUES(?,?,?,?,?,?,?,?)');
+  if (['pizza', 'burgers', 'pasta', 'family', 'grill', 'mains'].includes(p[0])) {
+    await insO.run(uid(), id, 'size', 'وسط', 'Regular', 0, 1, 0);
+    await insO.run(uid(), id, 'size', 'كبير', 'Large', Math.round(p[5] * 0.35), 0, 1);
+  }
+  if (!['juices', 'hot', 'desserts'].includes(p[0])) {
     await insO.run(uid(), id, 'extra', 'جبن إضافي', 'Extra cheese', 20, 0, 0);
     await insO.run(uid(), id, 'extra', 'صوص خاص إضافي', 'Extra house sauce', 10, 0, 1);
     await insO.run(uid(), id, 'extra', 'بطاطس مقلية', 'Side fries', 35, 0, 2);
   }
+  return id;
 }
+async function seedStarterMenu() {
+  if ((await db.prepare('SELECT COUNT(*) c FROM categories').get()).c) return;
+  const catIds = {};
+  for (let i = 0; i < MENU_CATS.length; i++) { const c = MENU_CATS[i]; const id = uid(); catIds[c[0]] = id;
+    await db.prepare('INSERT INTO categories(id,slug,name_ar,name_en,icon,sort,is_active,created_at) VALUES(?,?,?,?,?,?,1,?)').run(id, c[0], c[1], c[2], c[3], i, now()); }
+  for (let i = 0; i < MENU_ITEMS.length; i++) await insertMenuItem(catIds[MENU_ITEMS[i][0]], MENU_ITEMS[i], i);
+}
+/* إضافة الأقسام والأصناف الجديدة مرة واحدة فقط لمطعم معدّ فعلًا:
+   لا تلمس ولا تعدّل ولا تحذف أي صنف موجود، ولا تعيد ما حذفه صاحب المطعم لاحقًا. */
+async function expandMenuOnce() {
+  try {
+    if (await needsSetup()) return;
+    if (await getSetting('menu_expansion_v2')) return;
+    const catIds = {};
+    const existingCats = await db.prepare('SELECT id,slug,name_ar,sort FROM categories').all();
+    let nextSort = existingCats.reduce((m, c) => Math.max(m, Number(c.sort) || 0), -1) + 1;
+    for (const c of MENU_CATS) {
+      const found = existingCats.find(x => x.slug === c[0] || x.name_ar === c[1]);
+      if (found) { catIds[c[0]] = found.id; continue; }
+      const id = uid(); catIds[c[0]] = id;
+      await db.prepare('INSERT INTO categories(id,slug,name_ar,name_en,icon,sort,is_active,created_at) VALUES(?,?,?,?,?,?,1,?)')
+        .run(id, c[0], c[1], c[2], c[3], nextSort++, now());
+    }
+    const existingNames = new Set((await db.prepare('SELECT name_ar FROM products').all()).map(r => String(r.name_ar || '').trim()));
+    let sort = (await db.prepare('SELECT COUNT(*) c FROM products').get()).c;
+    for (const p of MENU_ITEMS) {
+      if (existingNames.has(p[1].trim())) continue;
+      await insertMenuItem(catIds[p[0]], p, sort++);
+      existingNames.add(p[1].trim());
+    }
+    await setSetting('menu_expansion_v2', 1);
+  } catch { /* لا تعطّل التهيئة إن غاب جدول قبل الإعداد */ }
+}
+
 
 /* ---------------- Routes ---------------- */
 const routes = [];
@@ -666,6 +772,7 @@ R('POST', '/api/setup', async (req, res, { body, send }) => {
       await getSetting('hours_ar'), await getSetting('hours_en'), num(body.delivery_fee, 25), num(body.min_order, 0), 45, now());
   }
   if (body.starter_menu !== false) await seedStarterMenu();
+  await setSetting('menu_expansion_v2', 1);
   await audit(id, 'setup', 'system', '', 'إنشاء المشرف العام وإعداد النظام', req.socket.remoteAddress);
   await createSession(res, id, req);
   send({ ok: true, user: await publicUser(await db.prepare('SELECT * FROM users WHERE id=?').get(id)) });
@@ -674,7 +781,7 @@ R('GET', '/api/products', async (req, res, { query, send }) => {
   const q = str(query.q, 100), cat = str(query.category, 80), sort = str(query.sort, 30), branch = str(query.branch, 80);
   let rows = await db.prepare('SELECT p.* FROM products p JOIN categories c ON c.id=p.category_id WHERE p.is_available=1 AND c.is_active=1').all();
   if (cat) rows = rows.filter(p => p.category_id === cat);
-  if (q) { const t = q.toLowerCase(); rows = rows.filter(p => (p.name_ar + ' ' + p.name_en + ' ' + p.desc_ar + ' ' + p.desc_en).toLowerCase().includes(t)); }
+  if (q) { const t = q.toLowerCase(); rows = rows.filter(p => (p.name_ar + ' ' + p.name_en + ' ' + p.desc_ar + ' ' + p.desc_en + ' ' + (p.ingredients_ar || '') + ' ' + (p.ingredients_en || '')).toLowerCase().includes(t)); }
   if (branch) {
     const kept = [];
     for (const p of rows) {
@@ -689,7 +796,7 @@ R('GET', '/api/products', async (req, res, { query, send }) => {
   const sorts = { price_asc: (a, b) => a.price - b.price, price_desc: (a, b) => b.price - a.price,
     popular: (a, b) => b.sold - a.sold, rating: (a, b) => (b.rating || 0) - (a.rating || 0), newest: (a, b) => b.created_at.localeCompare(a.created_at) };
   out.sort(sorts[sort] || ((a, b) => a.sort - b.sort));
-  const limit = Math.min(200, Math.max(1, num(query.limit, 200))), offset = Math.max(0, num(query.offset, 0));
+  const limit = Math.min(500, Math.max(1, num(query.limit, 200))), offset = Math.max(0, num(query.offset, 0));
   send({ products: out.slice(offset, offset + limit), total: out.length });
 });
 R('GET', '/api/products/:id', async (req, res, { params, send }) => {

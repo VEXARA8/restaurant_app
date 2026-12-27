@@ -458,6 +458,7 @@ function productCard(p) {
       <a href="#/product/${p.id}"><h3>${esc(L(p, 'name'))}</h3></a>
       ${p.rating ? `<div class="small"><span class="stars">${stars(p.rating)}</span> ${p.rating} (${p.rating_count})</div>` : ''}
       <p class="desc">${esc(L(p, 'desc'))}</p>
+      ${dishTags(p).length ? `<div class="dish-tags">${dishTags(p).map(x => `<span class="dish-tag">${esc(x)}</span>`).join('')}</div>` : ''}
       <div class="small muted meta-row">${p.prep_minutes} ${t('prep')}${p.sold ? ` · ${p.sold} ${state.lang === 'ar' ? 'طلب' : 'orders'}` : ''}
         <button class="link-btn quick-view-btn" data-quick-view="${p.id}">${state.lang === 'ar' ? 'عرض سريع' : 'Quick view'}</button></div>
       <div class="spread price-row">
@@ -716,66 +717,124 @@ async function viewHome(app) {
 }
 
 /* ===== Menu ===== */
+function dishTags(p) {
+  const text = ((p.name_ar || '') + ' ' + (p.desc_ar || '') + ' ' + (p.ingredients_ar || '')).toLowerCase();
+  const tags = [];
+  if (/حار|شطة|سبايسي/.test(text)) tags.push(ar() ? 'حار' : 'Spicy');
+  if (!/لحم|دجاج|فراخ|سمك|جمبري|بيض|بسطرمة|كفتة|كباب|شاورما|برجر/.test(text) &&
+      /خضار|سلطة|حمص|عدس|فول|طعمية|باذنجان|مشروم/.test(text)) tags.push(ar() ? 'نباتي' : 'Veggie');
+  if (/عائلي|كيلو|فرختان|بيتزتان/.test(text)) tags.push(ar() ? 'يكفي العيلة' : 'Family size');
+  return tags.slice(0, 2);
+}
 async function viewMenu(app, params) {
-  let category = params.category || '', q = params.q || '', sort = 'default', branch = '', sale = !!params.sale, flag = params.flag || '';
+  let q = params.q || '', sort = 'default', branch = '', sale = !!params.sale, flag = params.flag || '';
+  let priceMax = 0, activeCat = params.category || '';
   app.innerHTML = `<div class="container section">
     ${sectionHead('', t('menu'))}
     <div class="menu-tools">
     <div class="toolbar">
-      <input class="input grow" id="m-search" type="search" value="${esc(q)}" placeholder="${t('search')}" aria-label="${t('search')}">
+      <input class="input grow" id="m-search" type="search" value="${esc(q)}" placeholder="${ar() ? 'دور على أكلة أو مكون…' : 'Search a dish or ingredient…'}" aria-label="${t('search')}">
       <select class="input" id="m-sort" style="width:auto">
         <option value="default">${t('sort')}: ${t('default_sort')}</option>
         <option value="popular">${t('popular')}</option><option value="rating">${t('rating')}</option>
         <option value="price_asc">${t('price_low')}</option><option value="price_desc">${t('price_high')}</option>
         <option value="newest">${t('newest')}</option></select>
+      <select class="input" id="m-price" style="width:auto" aria-label="${ar() ? 'نطاق السعر' : 'Price range'}">
+        <option value="0">${ar() ? 'كل الأسعار' : 'All prices'}</option>
+        <option value="60">${ar() ? 'لحد 60 ج.م' : 'Up to 60 EGP'}</option>
+        <option value="120">${ar() ? 'لحد 120 ج.م' : 'Up to 120 EGP'}</option>
+        <option value="200">${ar() ? 'لحد 200 ج.م' : 'Up to 200 EGP'}</option>
+        <option value="350">${ar() ? 'لحد 350 ج.م' : 'Up to 350 EGP'}</option></select>
       ${state.branches.length > 1 ? `<select class="input" id="m-branch" style="width:auto">
         <option value="">${t('branch')}: ${t('all')}</option>
         ${state.branches.map(b => `<option value="${b.id}">${esc(L(b, 'name'))}</option>`).join('')}</select>` : ''}
-      <button class="chip ${sale ? 'active' : ''}" id="m-sale">🎁 ${t('on_sale_only')}</button>
-      <button class="chip ${flag === 'bestseller' ? 'active' : ''}" id="m-best">⭐ ${t('bestseller_only')}</button>
+      <button class="chip ${sale ? 'active' : ''}" id="m-sale">${t('on_sale_only')}</button>
+      <button class="chip ${flag === 'bestseller' ? 'active' : ''}" id="m-best">${t('bestseller_only')}</button>
+      <button class="chip ${flag === 'new' ? 'active' : ''}" id="m-new">${ar() ? 'الجديد' : 'New'}</button>
     </div>
-    <div class="flex" id="m-cats">
-      <button class="chip ${!category ? 'active' : ''}" data-cat="">${t('all')}</button>
-      ${state.categories.map(c => `<button class="chip ${category === c.id ? 'active' : ''}" data-cat="${c.id}">${esc(c.icon || '')} ${esc(L(c, 'name'))}</button>`).join('')}
+    <div class="flex cat-chips" id="m-cats">
+      <button class="chip ${!activeCat ? 'active' : ''}" data-cat="">${t('all')}</button>
+      ${state.categories.map(c => `<button class="chip ${activeCat === c.id ? 'active' : ''}" data-cat="${c.id}">${esc(c.icon || '')} ${esc(L(c, 'name'))} <span class="cat-count" data-count-for="${c.id}"></span></button>`).join('')}
     </div>
     </div>
     <div id="m-results">${skeletonGrid(6)}</div>
   </div>`;
-  let timer;
-  const load = async () => {
-    const qs = new URLSearchParams();
-    if (category) qs.set('category', category);
+  let timer, spy = null;
+  const paintChips = () => $$('#m-cats .chip').forEach(c => c.classList.toggle('active', c.dataset.cat === activeCat));
+  const load = async (scrollToCat) => {
+    const qs = new URLSearchParams({ limit: '500' });
     if (q) qs.set('q', q);
     if (sort !== 'default') qs.set('sort', sort);
     if (branch) qs.set('branch', branch);
     if (sale) qs.set('on_sale', '1');
     if (flag) qs.set('flag', flag);
     try {
-      const { products, total } = await api('/api/products?' + qs);
-      const activeFilters = [q, category, sale, flag, branch].filter(Boolean).length;
-      $('#m-results').innerHTML = products.length
-        ? `<div class="results-bar"><b>${total} ${t('results')}</b>
-             ${activeFilters ? `<button class="chip" id="m-clear">✕ ${state.lang === 'ar' ? 'مسح الفلاتر' : 'Clear filters'} (${activeFilters})</button>` : ''}</div>
-           <div class="grid grid-3">${products.map(productCard).join('')}</div>`
-        : `<div class="empty"><div class="ic">🍽️</div><h3>${t('no_results')}</h3>
-             ${activeFilters ? `<button class="btn ghost sm" id="m-clear">✕ ${state.lang === 'ar' ? 'مسح الفلاتر' : 'Clear filters'}</button>` : ''}</div>`;
-      bindProductCards($('#m-results'), products, load);
+      const data = await api('/api/products?' + qs);
+      let products = data.products;
+      if (priceMax) products = products.filter(p => p.price <= priceMax);
+      const activeFilters = [q, sale, flag, branch, priceMax].filter(Boolean).length;
+      const counts = {};
+      products.forEach(p => { counts[p.category_id] = (counts[p.category_id] || 0) + 1; });
+      $$('[data-count-for]', app).forEach(el => { const n = counts[el.dataset.countFor] || 0; el.textContent = n ? n : ''; });
+      const grouped = sort === 'default' && !q;
+      let html = `<div class="results-bar"><b>${products.length} ${ar() ? 'صنف' : 'items'}${state.categories.length ? ' · ' + state.categories.filter(c => counts[c.id]).length + ' ' + (ar() ? 'قسم' : 'sections') : ''}</b>
+        ${activeFilters ? `<button class="chip" id="m-clear">✕ ${ar() ? 'مسح الفلاتر' : 'Clear filters'} (${activeFilters})</button>` : ''}</div>`;
+      if (!products.length) {
+        html += `<div class="empty"><div class="ic">🍽️</div><h3>${t('no_results')}</h3>
+          ${activeFilters ? `<button class="btn ghost sm" id="m-clear2">✕ ${ar() ? 'مسح الفلاتر' : 'Clear filters'}</button>` : ''}</div>`;
+      } else if (grouped) {
+        html += state.categories.filter(c => counts[c.id]).map(c => `
+          <section class="menu-section" id="menu-cat-${c.id}" data-menu-section="${c.id}">
+            <div class="menu-section-head"><h2>${esc(c.icon || '')} ${esc(L(c, 'name'))}</h2>
+            <span class="chip static">${counts[c.id]} ${ar() ? 'صنف' : 'items'}</span></div>
+            <div class="grid grid-3">${products.filter(p => p.category_id === c.id).map(productCard).join('')}</div>
+          </section>`).join('');
+        const orphans = products.filter(p => !state.categories.some(c => c.id === p.category_id));
+        if (orphans.length) html += `<section class="menu-section"><div class="grid grid-3">${orphans.map(productCard).join('')}</div></section>`;
+      } else {
+        html += `<div class="grid grid-3">${products.map(productCard).join('')}</div>`;
+      }
+      $('#m-results').innerHTML = html;
+      bindProductCards($('#m-results'), products, () => load(false));
       observeReveals($('#m-results'));
-      const clearBtn = $('#m-clear');
-      if (clearBtn) clearBtn.onclick = () => { location.hash = '#/menu'; router(); };
+      const clear = () => { location.hash = '#/menu'; router(); };
+      const cb = $('#m-clear'); if (cb) cb.onclick = clear;
+      const cb2 = $('#m-clear2'); if (cb2) cb2.onclick = clear;
+      if (spy) spy.disconnect();
+      const sections = $$('[data-menu-section]', app);
+      if (sections.length && 'IntersectionObserver' in window) {
+        spy = new IntersectionObserver(entries => {
+          for (const e of entries) if (e.isIntersecting) { activeCat = e.target.dataset.menuSection; paintChips(); }
+        }, { rootMargin: '-30% 0px -55% 0px' });
+        sections.forEach(s => spy.observe(s));
+      }
+      if (scrollToCat && activeCat) {
+        const el = document.getElementById('menu-cat-' + activeCat);
+        if (el) setTimeout(() => el.scrollIntoView({ behavior: 'smooth', block: 'start' }), 60);
+      }
     } catch (e) { $('#m-results').innerHTML = `<div class="empty error-box"><div class="ic">⚠️</div><h3>${esc(friendlyError(e))}</h3></div>`; }
   };
-  $('#m-search').oninput = e => { q = e.target.value.trim(); clearTimeout(timer); timer = setTimeout(load, 350); };
-  $('#m-sort').onchange = e => { sort = e.target.value; load(); };
-  const br = $('#m-branch'); if (br) br.onchange = e => { branch = e.target.value; load(); };
-  $('#m-sale').onclick = e => { sale = !sale; e.target.classList.toggle('active', sale); load(); };
-  $('#m-best').onclick = e => { flag = flag === 'bestseller' ? '' : 'bestseller'; e.target.classList.toggle('active', !!flag); load(); };
+  $('#m-search').oninput = e => { q = e.target.value.trim(); clearTimeout(timer); timer = setTimeout(() => load(false), 350); };
+  $('#m-sort').onchange = e => { sort = e.target.value; load(false); };
+  $('#m-price').onchange = e => { priceMax = Number(e.target.value || 0); load(false); };
+  const br = $('#m-branch'); if (br) br.onchange = e => { branch = e.target.value; load(false); };
+  $('#m-sale').onclick = e => { sale = !sale; e.target.classList.toggle('active', sale); load(false); };
+  const setFlag = (val, el) => {
+    flag = flag === val ? '' : val;
+    $('#m-best').classList.toggle('active', flag === 'bestseller');
+    $('#m-new').classList.toggle('active', flag === 'new');
+    load(false);
+  };
+  $('#m-best').onclick = e => setFlag('bestseller', e.target);
+  $('#m-new').onclick = e => setFlag('new', e.target);
   $$('#m-cats [data-cat]').forEach(b => b.onclick = () => {
-    category = b.dataset.cat;
-    $$('#m-cats .chip').forEach(c => c.classList.toggle('active', c === b));
-    load();
+    activeCat = b.dataset.cat; paintChips();
+    if (!activeCat) { window.scrollTo({ top: 0, behavior: 'smooth' }); return; }
+    const el = document.getElementById('menu-cat-' + activeCat);
+    if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    else load(true);
   });
-  load();
+  load(!!activeCat);
 }
 
 /* ===== Product details ===== */
@@ -2225,10 +2284,16 @@ async function crudSection(body, cfg) {
       <tr>${cfg.columns.map(c => `<th>${c.label}</th>`).join('')}${cfg.canEdit ? '<th></th>' : ''}</tr>
       ${rows.map(i => `<tr>${cfg.columns.map(c => `<td>${c.render ? c.render(i) : esc(i[c.key] ?? '')}</td>`).join('')}
         ${cfg.canEdit ? `<td><div class="flex" style="flex-wrap:nowrap">
+          ${(cfg.rowActions || []).map((a, ai) => `<button class="btn ghost sm" data-row-action="${ai}" data-id="${i.id}" title="${esc(a.title || a.label)}">${a.label}</button>`).join('')}
           <button class="btn ghost sm" data-edit="${i.id}">✏️ ${t('edit')}</button>
           <button class="btn ghost sm" data-del="${i.id}">🗑️</button></div></td>` : ''}</tr>`).join('')}
       </table></div>` : `<div class="empty"><div class="ic">${cfg.icon}</div><h3>${t('no_results')}</h3></div>`;
     $$('[data-edit]', body).forEach(b => b.onclick = () => openForm(items.find(i => i.id === b.dataset.edit)));
+    $$('[data-row-action]', body).forEach(b => b.onclick = async () => {
+      const item = items.find(i => i.id === b.dataset.id);
+      try { await cfg.rowActions[Number(b.dataset.rowAction)].fn(item); await load(); }
+      catch (e) { toast(friendlyError(e), 'error'); }
+    });
     $$('[data-del]', body).forEach(b => b.onclick = async () => {
       if (await confirmDialog(t('delete') + '؟')) {
         try { await api(cfg.endpoint + '/' + b.dataset.del, { method: 'DELETE', body: {} }); toast(t('removed'), 'success'); load(); }
@@ -2279,6 +2344,22 @@ async function adminProducts(body, params = {}) {
   const cats = state.categories;
   await crudSection(body, {
     icon: '🍽️', title: t('products'), endpoint: '/api/admin/products', canEdit: can('products.manage'), wide: true, initialQ: params.q || '',
+    rowActions: [
+      { label: '⧉', title: state.lang === 'ar' ? 'نسخ الصنف' : 'Duplicate', fn: async i => {
+          const copy = { ...i, name_ar: i.name_ar + ' (نسخة)', name_en: (i.name_en || '') + ' (copy)',
+            options: (i.options || []).map(o => ({ kind: o.kind, name_ar: o.name_ar, name_en: o.name_en, price_delta: o.price_delta, is_default: o.is_default })),
+            branch_ids: i.branch_ids || [] };
+          delete copy.id; delete copy.rating; delete copy.rating_count; delete copy.sold; delete copy.discount_percent;
+          await api('/api/admin/products', { method: 'POST', body: copy });
+          toast(state.lang === 'ar' ? 'اتنسخ الصنف، عدّل اسمه وسعره براحتك' : 'Duplicated', 'success');
+        } },
+      { label: '👁️', title: state.lang === 'ar' ? 'إخفاء / إظهار' : 'Show / hide', fn: async i => {
+          await api('/api/admin/products/' + i.id, { method: 'PUT', body: { ...i, is_available: i.is_available ? 0 : 1,
+            options: (i.options || []).map(o => ({ kind: o.kind, name_ar: o.name_ar, name_en: o.name_en, price_delta: o.price_delta, is_default: o.is_default })),
+            branch_ids: i.branch_ids || [] } });
+          toast(i.is_available ? (state.lang === 'ar' ? 'اتخفى من المنيو' : 'Hidden') : (state.lang === 'ar' ? 'ظهر في المنيو' : 'Shown'), 'success');
+        } },
+    ],
     extraActions: can('products.manage') ? `
       <a class="btn ghost sm" href="/api/admin/export/products">⬇️ CSV</a>
       <button class="btn ghost sm" id="prod-export-json">⬇️ JSON</button>

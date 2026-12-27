@@ -658,3 +658,22 @@ body.dark .kitchen-note{background:#4a380f;color:#ffd98a}
   .settings-preview{flex-wrap:wrap}
   .kitchen-items{font-size:1.05rem}
 }
+
+/* ---------- Menu sections (round 4) ---------- */
+.cat-chips{flex-wrap:nowrap;overflow-x:auto;padding-bottom:.45rem;scrollbar-width:none;-webkit-overflow-scrolling:touch}
+.cat-chips::-webkit-scrollbar{display:none}
+.cat-chips .chip{flex:none;white-space:nowrap}
+.cat-count{font-size:.78em;font-weight:800;opacity:.75;background:color-mix(in srgb,currentColor 12%,transparent);
+  border-radius:999px;padding:.02rem .45rem}
+.cat-count:empty{display:none}
+.menu-section{scroll-margin-top:210px;margin-bottom:2.2rem}
+.menu-section-head{display:flex;align-items:center;gap:.8rem;margin:0 0 1rem;flex-wrap:wrap}
+.menu-section-head h2{margin:0;font-size:1.45rem}
+.menu-section-head::after{content:'';flex:1;height:2px;border-radius:2px;
+  background:linear-gradient(90deg,color-mix(in srgb,var(--primary) 55%,transparent),transparent)}
+[dir="rtl"] .menu-section-head::after{background:linear-gradient(-90deg,color-mix(in srgb,var(--primary) 55%,transparent),transparent)}
+.chip.static{cursor:default}
+.dish-tags{display:flex;gap:.4rem;flex-wrap:wrap;margin:.15rem 0 .35rem}
+.dish-tag{font-size:.76rem;font-weight:800;padding:.12rem .6rem;border-radius:999px;
+  background:var(--surface2);color:var(--primary);border:1px solid var(--border)}
+@media(max-width:640px){.menu-section{scroll-margin-top:250px}.menu-section-head h2{font-size:1.22rem}}

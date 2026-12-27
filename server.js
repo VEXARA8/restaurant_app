@@ -211,6 +211,8 @@ const DEFAULT_SETTINGS = {
   refund_en: 'Orders can be cancelled before preparation starts. Report any issue within 2 hours of delivery.',
   seo_title_ar: '', seo_desc_ar: '', points_per_egp: 0.1, point_value_egp: 1, allow_scheduling: 1,
   require_email_verification: 0, reviews_auto_approve: 0,
+  open_time: '11:00', close_time: '00:00', timezone: 'Africa/Cairo',
+  daily_sales_goal: 0, low_stock_threshold: 5,
 };
 async function getSetting(k) {
   const r = await db.prepare('SELECT value FROM settings WHERE key=?').get(k);
@@ -534,6 +536,53 @@ async function couponDiscount(code, subtotal, userId, phone, lines) {
   if (c.max_discount) discount = Math.min(discount, c.max_discount);
   return { discount: round2(Math.min(discount, subtotal)), coupon: c };
 }
+/* حالة المطعم الحية من مواعيد مضبوطة في الإعدادات (لا من نص حر) */
+const parseClock = v => {
+  const m = String(v || '').match(/^(\d{1,2}):(\d{2})$/);
+  if (!m) return null;
+  const h = Number(m[1]), min = Number(m[2]);
+  return h <= 23 && min <= 59 ? h * 60 + min : null;
+};
+const clockLabel = mins => String(Math.floor(mins / 60)).padStart(2, '0') + ':' + String(mins % 60).padStart(2, '0');
+function localMinutes(date, tz) {
+  try {
+    const parts = new Intl.DateTimeFormat('en-GB', { timeZone: tz || 'Africa/Cairo', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(date);
+    const h = Number(parts.find(x => x.type === 'hour')?.value || 0) % 24;
+    const min = Number(parts.find(x => x.type === 'minute')?.value || 0);
+    return h * 60 + min;
+  } catch { return date.getHours() * 60 + date.getMinutes(); }
+}
+function isOpenAt(settings, date = new Date()) {
+  const open = parseClock(settings.open_time) ?? 11 * 60;
+  const close = parseClock(settings.close_time) ?? 0;
+  const cur = localMinutes(date, settings.timezone);
+  if (open === close) return true; /* مفتوح طوال اليوم */
+  return close > open ? (cur >= open && cur < close) : (cur >= open || cur < close);
+}
+async function restaurantStatus(settings) {
+  const branches = await db.prepare('SELECT eta_minutes, accepting_orders FROM branches WHERE is_active=1').all().catch(() => []);
+  const accepting = branches.filter(b => b.accepting_orders);
+  const open = parseClock(settings.open_time) ?? 11 * 60;
+  const close = parseClock(settings.close_time) ?? 0;
+  return {
+    open_now: isOpenAt(settings) && accepting.length > 0,
+    accepting_orders: accepting.length > 0,
+    open_time: clockLabel(open), close_time: clockLabel(close),
+    eta_minutes: accepting.length ? Math.min(...accepting.map(b => Number(b.eta_minutes) || 45)) : null,
+    timezone: settings.timezone || 'Africa/Cairo',
+  };
+}
+async function validateScheduled(value) {
+  if (!value) return null;
+  if (!await getSetting('allow_scheduling')) bad('جدولة الطلب غير متاحة حاليًا');
+  const when = new Date(value);
+  if (Number.isNaN(when.getTime())) bad('موعد الطلب غير صالح');
+  if (when.getTime() < Date.now() + 15 * 60e3) bad('اختر موعدًا بعد ربع ساعة على الأقل من الآن');
+  if (when.getTime() > Date.now() + 7 * 86400e3) bad('يمكن الجدولة حتى 7 أيام مقدمًا فقط');
+  const settings = await allSettings();
+  if (!isOpenAt(settings, when)) bad('الموعد المختار خارج مواعيد عمل المطعم (' + settings.open_time + ' – ' + settings.close_time + ')');
+  return when.toISOString();
+}
 const ORDER_STATUSES = ['new', 'reviewing', 'confirmed', 'preparing', 'ready', 'out_for_delivery', 'delivered', 'cancelled'];
 const STATUS_AR = { new: 'جديد', reviewing: 'قيد المراجعة', confirmed: 'تم التأكيد', preparing: 'قيد التحضير', ready: 'جاهز للاستلام', out_for_delivery: 'خرج للتوصيل', delivered: 'تم التسليم', cancelled: 'ملغي' };
 async function orderRow(o, withItems = true) {
@@ -750,6 +799,7 @@ R('GET', '/api/bootstrap', async (req, res, { send }) => {
       ...b, zones: await db.prepare('SELECT * FROM delivery_zones WHERE branch_id=? AND is_active=1').all(b.id) }))),
     payment_methods: await db.prepare('SELECT id,code,name_ar,name_en,type,instructions_ar,instructions_en,fee,requires_proof FROM payment_methods WHERE is_enabled=1 ORDER BY sort').all(),
     user: await publicUser(u),
+    status: await restaurantStatus(s),
   });
 });
 R('POST', '/api/setup', async (req, res, { body, send }) => {
@@ -815,6 +865,57 @@ R('GET', '/api/coupons/public', async (req, res, { send }) => {
   const t = now();
   send({ coupons: await db.prepare(`SELECT code,name_ar,name_en,type,value,min_order,ends_at FROM coupons
     WHERE is_active=1 AND user_id='' AND (starts_at IS NULL OR starts_at<=?) AND (ends_at IS NULL OR ends_at>=?)`).all(t, t) });
+});
+
+R('GET', '/api/search/suggest', async (req, res, { query, send }) => {
+  if (!rateLimit('suggest:' + req.socket.remoteAddress, 120, 60e3)) throw new ApiError(429, 'بحث سريع جدًا، انتظر لحظة');
+  const q = str(query.q, 60).toLowerCase();
+  if (q.length < 2) return send({ products: [], categories: [] });
+  const cats = await db.prepare('SELECT id,slug,name_ar,name_en,icon FROM categories WHERE is_active=1 ORDER BY sort').all();
+  const products = (await db.prepare('SELECT p.id,p.name_ar,p.name_en,p.price,p.image,p.category_id FROM products p JOIN categories c ON c.id=p.category_id WHERE p.is_available=1 AND c.is_active=1 ORDER BY p.sort LIMIT 300').all())
+    .filter(p => (p.name_ar + ' ' + (p.name_en || '')).toLowerCase().includes(q)).slice(0, 6);
+  send({ products, categories: cats.filter(c => (c.name_ar + ' ' + (c.name_en || '')).toLowerCase().includes(q)).slice(0, 4) });
+});
+/* اقتراحات إكمال السلة + أفضل كوبون عام ينطبق فعلًا (حساب خادمي) */
+R('POST', '/api/cart/suggestions', async (req, res, { body, send }) => {
+  if (!rateLimit('cart-suggest:' + req.socket.remoteAddress, 60, 60e3)) throw new ApiError(429, 'طلبات كثيرة، انتظر لحظة');
+  const user = await sessionUser(req);
+  let branch = body.branch_id ? await db.prepare('SELECT * FROM branches WHERE id=? AND is_active=1').get(str(body.branch_id, 80)) : null;
+  if (!branch) branch = await db.prepare('SELECT * FROM branches WHERE is_active=1 AND accepting_orders=1 ORDER BY sort LIMIT 1').get()
+    || await db.prepare('SELECT * FROM branches WHERE is_active=1 ORDER BY sort LIMIT 1').get();
+  if (!branch) return send({ suggestions: [], best_coupon: null, subtotal: 0 });
+  const { lines, subtotal } = await priceCartItems(body.items, branch.id);
+  const inCart = new Set(lines.map(l => l.product_id));
+  const addonSlugs = ['juices', 'hot', 'drinks', 'desserts', 'sides', 'appetizers'];
+  const cats = await db.prepare('SELECT id,slug FROM categories WHERE is_active=1').all();
+  const addonCatIds = cats.filter(c => addonSlugs.includes(c.slug)).map(c => c.id);
+  let suggestions = [];
+  if (addonCatIds.length) {
+    const rows = await db.prepare('SELECT * FROM products WHERE is_available=1 ORDER BY is_bestseller DESC, sort LIMIT 200').all();
+    const picked = [];
+    for (const catId of addonCatIds) {
+      const found = rows.find(p => p.category_id === catId && !inCart.has(p.id) && !(p.track_stock && p.stock <= 0));
+      if (found) picked.push(found);
+      if (picked.length >= 4) break;
+    }
+    suggestions = await Promise.all(picked.map(async p => {
+      const row = await productRow(p, branch.id);
+      return { ...row, needs_options: row.options.some(o => o.kind === 'size' || o.kind === 'extra') };
+    }));
+    suggestions = suggestions.filter(p => !p.needs_options).slice(0, 3);
+  }
+  let bestCoupon = null;
+  const t = now();
+  const publicCoupons = await db.prepare(`SELECT * FROM coupons WHERE is_active=1 AND user_id=''
+    AND (starts_at IS NULL OR starts_at<=?) AND (ends_at IS NULL OR ends_at>=?)`).all(t, t);
+  for (const c of publicCoupons) {
+    try {
+      const { discount } = await couponDiscount(c.code, subtotal, user?.id, cleanPhone(body.phone), lines);
+      if (discount > 0 && (!bestCoupon || discount > bestCoupon.discount))
+        bestCoupon = { code: c.code, name_ar: c.name_ar, name_en: c.name_en, discount };
+    } catch { /* لا ينطبق على هذه السلة */ }
+  }
+  send({ suggestions, best_coupon: bestCoupon, subtotal });
 });
 
 /* Auth */
@@ -1071,7 +1172,7 @@ R('POST', '/api/orders', async (req, res, { body, send }) => {
   let code; do { code = 'R-' + stamp + '-' + crypto.randomInt(1000, 10000); }
   while (await db.prepare('SELECT 1 FROM orders WHERE code=?').get(code));
   const invoiceNo = 'INV-' + stamp + '-' + code.slice(-4);
-  const scheduled = await getSetting('allow_scheduling') && body.scheduled_at ? str(body.scheduled_at, 40) : null;
+  const scheduled = body.scheduled_at ? await validateScheduled(body.scheduled_at) : null;
   await withTx(async () => {
     await db.prepare(`INSERT INTO orders(id,code,invoice_no,user_id,branch_id,customer_name,phone,email,fulfillment,address,lat,lng,scheduled_at,channel,
       status,payment_method,payment_status,payment_proof,subtotal,discount,coupon_code,points_used,points_discount,delivery_fee,tax,payment_fee,total,notes,created_at,updated_at)
@@ -1195,7 +1296,8 @@ async function scopedOrderFilter(user) {
   return null;
 }
 R('GET', '/api/admin/dashboard', async (req, res, { send }) => {
-  await requirePerm(req, 'dashboard.view');
+  const dashUser = await requirePerm(req, 'dashboard.view');
+  const dashPerms = await userPermissions(dashUser.id);
   const one = async sql => await db.prepare(sql).get();
   const sales = await one("SELECT COALESCE(SUM(total),0) s, COUNT(*) c FROM orders WHERE status NOT IN ('cancelled')");
   const today = await one("SELECT COALESCE(SUM(total),0) s, COUNT(*) c FROM orders WHERE date(created_at)=date('now') AND status<>'cancelled'");
@@ -1208,6 +1310,7 @@ R('GET', '/api/admin/dashboard', async (req, res, { send }) => {
     const r = await db.prepare("SELECT COALESCE(SUM(total),0) s, COUNT(*) c FROM orders WHERE date(created_at)=? AND status<>'cancelled'").get(d);
     series.push({ date: d, sales: round2(r.s), orders: r.c });
   }
+  const dailyGoalValue = num(await getSetting('daily_sales_goal'), 0);
   send({
     total_sales: round2(sales.s), total_orders: sales.c,
     today_sales: round2(today.s), today_orders: today.c,
@@ -1224,7 +1327,20 @@ R('GET', '/api/admin/dashboard', async (req, res, { send }) => {
     top_products: await db.prepare(`SELECT oi.name_ar, oi.name_en, SUM(oi.qty) qty, SUM(oi.line_total) revenue FROM order_items oi
       JOIN orders o ON o.id=oi.order_id WHERE o.status<>'cancelled' GROUP BY oi.product_id ORDER BY qty DESC LIMIT 8`).all(),
     recent_orders: await Promise.all((await db.prepare('SELECT * FROM orders ORDER BY created_at DESC LIMIT 8').all()).map(async o => await orderRow(o, false))),
-    low_stock: await db.prepare('SELECT id,name_ar,name_en,stock FROM products WHERE track_stock=1 AND stock<=5 AND is_available=1').all(),
+    low_stock: await db.prepare('SELECT id,name_ar,name_en,stock FROM products WHERE track_stock=1 AND stock<=? AND is_available=1 ORDER BY stock LIMIT 20')
+      .all(Math.max(0, Math.floor(num(await getSetting('low_stock_threshold'), 5)))),
+    attention: {
+      new_orders: (await one("SELECT COUNT(*) c FROM orders WHERE status='new'")).c,
+      pending_payments: dashPerms.has('payments.view') ? (await one("SELECT COUNT(*) c FROM orders WHERE payment_status='proof_submitted'")).c : 0,
+      pending_reviews: dashPerms.has('reviews.moderate') ? (await one("SELECT COUNT(*) c FROM reviews WHERE status='pending'")).c : 0,
+      low_stock: (await db.prepare('SELECT COUNT(*) c FROM products WHERE track_stock=1 AND stock<=? AND stock>0 AND is_available=1')
+        .get(Math.max(0, Math.floor(num(await getSetting('low_stock_threshold'), 5))))).c,
+      out_of_stock: (await one('SELECT COUNT(*) c FROM products WHERE track_stock=1 AND stock<=0 AND is_available=1')).c,
+    },
+    daily_goal: dailyGoalValue > 0 ? { goal: dailyGoalValue, today: round2(today.s), percent: Math.min(100, Math.round(today.s / dailyGoalValue * 100)) } : null,
+    recent_activity: dashPerms.has('audit.view')
+      ? await db.prepare(`SELECT a.action,a.entity,a.details,a.created_at,u.name user_name FROM audit_logs a
+          LEFT JOIN users u ON u.id=a.user_id ORDER BY a.created_at DESC LIMIT 8`).all() : [],
     pending_reviews: (await one("SELECT COUNT(*) c FROM reviews WHERE status='pending'")).c,
     pending_payments: (await one("SELECT COUNT(*) c FROM orders WHERE payment_status='proof_submitted'")).c,
   });
@@ -1370,6 +1486,32 @@ R('GET', '/api/admin/proof/:file', async (req, res, { params }) => {
   if (!f) throw new ApiError(404, 'الإثبات غير موجود');
   res.writeHead(200, { 'Content-Type': f.mime, 'Cache-Control': 'private, no-store' });
   res.end(Buffer.from(f.data, 'base64'));
+});
+
+/* تعديل سريع لسعر/توفر/مخزون منتج من الجدول مباشرة */
+R('PATCH', '/api/admin/products/:id/quick', async (req, res, { params, body, send }) => {
+  const user = await requirePerm(req, 'products.manage');
+  if (!rateLimit('product-quick:' + user.id, 120, 60e3)) throw new ApiError(429, 'تعديلات كثيرة، انتظر لحظة');
+  const p = await db.prepare('SELECT * FROM products WHERE id=?').get(params.id);
+  if (!p) throw new ApiError(404, 'المنتج غير موجود');
+  const sets = [], args = [];
+  if (body.price !== undefined) {
+    const price = num(body.price, -1);
+    if (!(price >= 0 && price <= 100000)) bad('السعر غير صالح');
+    sets.push('price=?'); args.push(round2(price));
+  }
+  if (body.is_available !== undefined) { sets.push('is_available=?'); args.push(bool(body.is_available)); }
+  if (body.stock !== undefined) {
+    const stock = Math.floor(num(body.stock, -1));
+    if (!(stock >= 0 && stock <= 1000000)) bad('المخزون غير صالح');
+    sets.push('stock=?'); args.push(stock);
+    if (!p.track_stock) sets.push('track_stock=1');
+  }
+  if (!sets.length) bad('لا يوجد تعديل');
+  sets.push('updated_at=?'); args.push(now());
+  await db.prepare('UPDATE products SET ' + sets.join(',') + ' WHERE id=?').run(...args, params.id);
+  await audit(user.id, 'products.quick_update', 'products', params.id, sets.join(','), req.socket.remoteAddress);
+  send({ ok: true, product: await productRow(await db.prepare('SELECT * FROM products WHERE id=?').get(params.id)) });
 });
 
 /* Generic admin CRUD with backend permission checks */
@@ -1772,6 +1914,9 @@ R('PUT', '/api/admin/settings', async (req, res, { body, send }) => {
   const actor = await requirePerm(req, 'settings.manage');
   for (const [k, v] of Object.entries(body.settings || {})) {
     if (!(k in DEFAULT_SETTINGS)) continue;
+    if ((k === 'open_time' || k === 'close_time') && parseClock(v) === null) bad('مواعيد العمل بصيغة ساعة:دقيقة مثل 11:00');
+    if (k === 'daily_sales_goal' && !(num(v) >= 0)) bad('هدف المبيعات غير صالح');
+    if (k === 'low_stock_threshold' && !(num(v) >= 0 && num(v) <= 10000)) bad('حد تنبيه المخزون غير صالح');
     await setSetting(k, typeof DEFAULT_SETTINGS[k] === 'number' ? num(v) : str(v, 4000));
   }
   await audit(actor.id, 'settings.update', 'settings', '', Object.keys(body.settings || {}).join(','), req.socket.remoteAddress);

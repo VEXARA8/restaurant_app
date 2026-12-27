@@ -268,6 +268,44 @@ try {
   const menuAfter = await guest('GET', '/api/products?limit=200');
   check('إعادة التهيئة لا تكرر الأصناف', menuAfter.data.total === menuBefore.data.total && bootAgain.data.categories.length >= 14);
 
+  /* جولة سابعة: حالة حية، اقتراحات، كوبون أفضل، تعديل سريع، انتباه وهدف */
+  r = await admin('PUT', '/api/admin/settings', { settings: { open_time: '00:00', close_time: '00:00', daily_sales_goal: 1000, low_stock_threshold: 5 } });
+  check('ضبط مواعيد وهدف مبيعات وحد مخزون من الإعدادات', r.status === 200 && r.data.settings.daily_sales_goal === 1000);
+  r = await admin('PUT', '/api/admin/settings', { settings: { open_time: '25:99' } });
+  check('رفض مواعيد عمل غير صالحة', r.status === 400);
+  r = await guest('GET', '/api/bootstrap');
+  check('حالة المطعم الحية في الإقلاع (مفتوح + وقت توصيل)', r.data.status.open_now === true && r.data.status.eta_minutes > 0);
+  r = await guest('GET', '/api/search/suggest?q=' + encodeURIComponent('برجر'));
+  check('اقتراحات بحث فورية بأصناف حقيقية', r.status === 200 && r.data.products.length > 0);
+  r = await guest('GET', '/api/search/suggest?q=x');
+  check('اقتراحات البحث تتطلب حرفين', r.data.products.length === 0);
+  r = await customer('POST', '/api/cart/suggestions', { items: cartItems, phone: '01000000002' });
+  check('اقتراحات إكمال السلة من أصناف متاحة', r.status === 200 && r.data.suggestions.length > 0
+    && r.data.suggestions.every(p => p.id !== burger.id));
+  check('أفضل كوبون عام ينطبق يُحسب خادميًا', r.data.best_coupon?.code === 'SOON20' && r.data.best_coupon.discount > 0,
+    JSON.stringify(r.data.best_coupon));
+  r = await customer('PATCH', '/api/admin/products/' + burger.id + '/quick', { price: 1 });
+  check('التعديل السريع ممنوع على العملاء', r.status === 401 || r.status === 403);
+  const priceBefore = burger.price;
+  r = await admin('PATCH', '/api/admin/products/' + burger.id + '/quick', { price: priceBefore + 5, stock: 2 });
+  check('تعديل سريع للسعر والمخزون من الإدارة', r.status === 200 && r.data.product.price === priceBefore + 5 && r.data.product.stock === 2);
+  r = await admin('PATCH', '/api/admin/products/' + burger.id + '/quick', { price: -3 });
+  check('رفض سعر سريع غير صالح', r.status === 400);
+  r = await admin('GET', '/api/admin/dashboard');
+  check('ملخص محتاج انتباهك بأعداد حقيقية', !!r.data.attention && r.data.attention.low_stock >= 1);
+  check('هدف المبيعات اليومي بشريط تقدم حقيقي', r.data.daily_goal?.goal === 1000 && typeof r.data.daily_goal.percent === 'number');
+  check('آخر نشاطات من سجل العمليات حسب الصلاحية', Array.isArray(r.data.recent_activity) && r.data.recent_activity.length > 0);
+  r = await guest('POST', '/api/orders', { ...orderPayload, coupon_code: '', channel: 'web',
+    scheduled_at: new Date(Date.now() - 3600e3).toISOString() });
+  check('رفض موعد مجدول في الماضي', r.status === 400);
+  const slot = new Date(Date.now() + 26 * 3600e3); slot.setMinutes(0, 0, 0);
+  r = await guest('POST', '/api/orders', { ...orderPayload, coupon_code: '', channel: 'web', scheduled_at: slot.toISOString() });
+  check('طلب مجدول بموعد صالح داخل مواعيد العمل', r.status === 200 && !!r.data.order.scheduled_at, JSON.stringify(r.data).slice(0, 200));
+  const appJs7 = await (await fetch(base + '/app.js')).text();
+  check('الواجهة فيها حالة حية واقتراحات ومشاركة وآخر طلب وفترات',
+    appJs7.includes('statusHtml') && appJs7.includes('loadCartExtras') && appJs7.includes('shareProduct')
+    && appJs7.includes('lastOrder') && appJs7.includes('co-slot') && appJs7.includes('attention-grid'));
+
   /* صفحات ثابتة وSEO */
   const home = await (await fetch(base + '/')).text();
   check('الواجهة تُخدَّم من الخادم', home.includes('id="app"'));

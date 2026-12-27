@@ -16,4 +16,4 @@ COOKIE_SECURE = "1"
 [[d1_databases]]
 binding = "DB"
 database_name = "restaurant-platform"
-database_id = "REPLACE_WITH_D1_DATABASE_ID"
+database_id = "14162b6e-0dfb-47ff-934e-8045d702bf50"

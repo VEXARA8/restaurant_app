@@ -1606,6 +1606,7 @@ async function router() {
   const params = Object.fromEntries(new URLSearchParams(queryPart || ''));
   const seg = pathPart.split('/').filter(Boolean);
   state.adminReload = null;
+  document.body.classList.toggle('in-admin', seg[0] === 'admin' && !state.boot.needs_setup);
   renderShell();
   updateFloatingCart();
   window.scrollTo(0, 0);
@@ -1772,8 +1773,40 @@ async function viewAdmin(app, section, params) {
     [state.lang === 'ar' ? 'النظام' : 'System', ['reports', 'notifications', 'settings', 'audit']],
   ];
   const byKey = Object.fromEntries(visible.map(v => [v[0], v]));
-  const navItem = ([key, ic, label]) => `<a href="#/admin/${key}" class="${section === key ? 'active' : ''}"><span class="nav-ic">${ic}</span><span>${t(label)}</span>${key === 'orders' ? '<span class="badge-dot admin-new-badge" style="display:none">0</span>' : ''}</a>`;
-  app.innerHTML = `<div class="container admin-wrap">
+  const SHORT = {
+    dashboard: ['نظرة عامة', 'Overview'], kitchen: ['المطبخ', 'Kitchen'],
+    coupons: ['الكوبونات', 'Coupons'], roles: ['الصلاحيات', 'Roles'], audit: ['السجل', 'Audit'],
+  };
+  const navLabel = ([key, , label]) => SHORT[key] ? SHORT[key][state.lang === 'ar' ? 0 : 1] : t(label);
+  const navItem = item => `<a href="#/admin/${item[0]}" class="${section === item[0] ? 'active' : ''}"><span class="nav-ic">${item[1]}</span><span>${navLabel(item)}</span>${item[0] === 'orders' ? '<span class="badge-dot admin-new-badge" style="display:none">0</span>' : ''}</a>`;
+  const current = byKey[section];
+  app.innerHTML = `<div class="admin-shell">
+    <header class="admin-topbar"><div class="admin-topbar-in">
+      <a class="admin-icon-btn" href="#/" title="${state.lang === 'ar' ? 'رجوع للموقع' : 'Back to storefront'}"
+        aria-label="${state.lang === 'ar' ? 'رجوع للموقع' : 'Back to storefront'}">${state.lang === 'ar' ? '›' : '‹'}</a>
+      <div class="admin-title"><b>${current ? navLabel(current) : t('admin')}</b>
+        <small>${esc(S('restaurant_name'))} · ${esc(state.user.name)}</small></div>
+      <div class="admin-search">
+        <input class="input" id="admin-global-q" type="search" autocomplete="off"
+          placeholder="${state.lang === 'ar' ? 'بحث: طلب، منتج، عميل…' : 'Search orders, products, customers…'}"
+          aria-label="${state.lang === 'ar' ? 'بحث عام في الإدارة' : 'Global admin search'}">
+        <div class="admin-search-results" id="admin-global-results" hidden></div>
+      </div>
+      <div class="admin-top-actions">
+        <button class="admin-icon-btn admin-search-toggle" id="admin-search-toggle" type="button"
+          aria-label="${state.lang === 'ar' ? 'بحث' : 'Search'}">🔎</button>
+        <button class="admin-icon-btn" id="admin-theme" type="button"
+          aria-label="${state.lang === 'ar' ? 'الوضع الليلي والنهاري' : 'Toggle theme'}">${state.theme === 'dark' ? '☀️' : '🌙'}</button>
+        <button class="admin-icon-btn" id="admin-lang" type="button" aria-label="Language / اللغة">${state.lang === 'ar' ? 'EN' : 'ع'}</button>
+        <button class="admin-icon-btn admin-sound" id="admin-sound" type="button" aria-pressed="${adminSoundOn()}"
+          title="${state.lang === 'ar' ? 'تنبيه صوتي للطلبات الجديدة' : 'New-order sound alerts'}"
+          aria-label="${state.lang === 'ar' ? 'تنبيه صوتي للطلبات الجديدة' : 'New-order sound alerts'}">
+          <span id="admin-sound-ic">${adminSoundOn() ? '🔔' : '🔕'}</span>
+          <span class="badge-dot admin-new-badge" style="display:none">0</span></button>
+        <a class="admin-icon-btn admin-avatar" href="#/account" title="${t('account')}" aria-label="${t('account')}">${esc(state.user.name[0] || '؟')}</a>
+      </div>
+    </div></header>
+    <div class="admin-wrap">
     <aside class="sidebar">
       <div class="sidebar-user"><span class="avatar">${esc(state.user.name[0] || '؟')}</span>
         <div class="sidebar-user-text"><b>${esc(state.user.name)}</b><div class="sidebar-roles">${esc(state.user.roles.map(r => state.lang === 'ar' ? r.name_ar : r.name_en).join('، '))}</div></div></div>
@@ -1786,19 +1819,14 @@ async function viewAdmin(app, section, params) {
       <a href="#/"><span class="nav-ic">🏠</span><span>${t('home')}</span></a>
       </nav>
       <div class="admin-tools">
-        <div class="admin-search">
-          <input class="input" id="admin-global-q" type="search" autocomplete="off"
-            placeholder="🔎 ${state.lang === 'ar' ? 'بحث عام: طلب، منتج، عميل…' : 'Search orders, products, customers…'}"
-            aria-label="${state.lang === 'ar' ? 'بحث عام في الإدارة' : 'Global admin search'}">
-          <div class="admin-search-results" id="admin-global-results" hidden></div>
-        </div>
         <div class="small admin-shortcut-hint">${state.lang === 'ar' ? 'اختصارات: / بحث · O طلبات · K مطبخ · ? مساعدة' : 'Shortcuts: / search · O orders · K kitchen · ? help'}</div>
-        <button class="btn ghost sm admin-sound" id="admin-sound" aria-pressed="${adminSoundOn()}">
-          ${adminSoundOn() ? '🔔' : '🔕'} ${state.lang === 'ar' ? 'تنبيه الطلبات' : 'Order alerts'}</button>
       </div>
     </aside>
     <section id="admin-body"><div class="spinner"></div></section>
+    </div>
   </div>`;
+  const activeNav = $('.sidebar a.active', app);
+  if (activeNav) activeNav.scrollIntoView({ block: 'nearest', inline: 'center' });
   const body = $('#admin-body');
   const views = { dashboard: adminDashboard, orders: adminOrders, kitchen: adminKitchen, products: adminProducts, categories: adminCategories,
     coupons: adminCoupons, customers: adminCustomers, staff: adminStaff, roles: adminRoles, branches: adminBranches,
@@ -1900,7 +1928,7 @@ function bindAdminShortcuts() {
     if (['input', 'textarea', 'select'].includes(tag) || e.target.isContentEditable) return;
     const key = e.key.toLowerCase();
     const go = section => { location.hash = '#/admin/' + section; };
-    if (key === '/') { e.preventDefault(); $('#admin-global-q')?.focus(); }
+    if (key === '/') { e.preventDefault(); $('.admin-search')?.classList.add('open'); $('#admin-global-q')?.focus(); }
     else if (key === 'd') go('dashboard');
     else if (key === 'o') go('orders');
     else if (key === 'k') go('kitchen');
@@ -1924,10 +1952,29 @@ function bindAdminTools(app) {
     const next = !adminSoundOn();
     localStorage.setItem('adminSound', next ? '1' : '0');
     soundBtn.setAttribute('aria-pressed', String(next));
-    soundBtn.innerHTML = `${next ? '🔔' : '🔕'} ${state.lang === 'ar' ? 'تنبيه الطلبات' : 'Order alerts'}`;
+    const ic = $('#admin-sound-ic', soundBtn);
+    if (ic) ic.textContent = next ? '🔔' : '🔕';
     if (next) playOrderBeep();
     toast(next ? (state.lang === 'ar' ? 'تنبيه صوتي للطلبات الجديدة مفعّل' : 'New-order sound on')
                : (state.lang === 'ar' ? 'تنبيه الطلبات صامت' : 'Order alerts muted'));
+  };
+  const searchToggle = $('#admin-search-toggle', app);
+  if (searchToggle) searchToggle.onclick = () => {
+    const box = $('.admin-search', app);
+    const open = box.classList.toggle('open');
+    if (open) $('#admin-global-q', app)?.focus();
+  };
+  const themeBtn = $('#admin-theme', app);
+  if (themeBtn) themeBtn.onclick = () => {
+    state.theme = state.theme === 'dark' ? 'light' : 'dark';
+    localStorage.setItem('theme', state.theme);
+    applySettings(); renderShell(); router();
+  };
+  const langBtn = $('#admin-lang', app);
+  if (langBtn) langBtn.onclick = () => {
+    state.lang = state.lang === 'ar' ? 'en' : 'ar';
+    localStorage.setItem('lang', state.lang);
+    renderShell(); router();
   };
   const input = $('#admin-global-q', app), results = $('#admin-global-results', app);
   if (!input || !results) return;
@@ -1974,17 +2021,18 @@ async function adminDashboard(body) {
     const pct = Math.round((nowV - prevV) / prevV * 100);
     return `<span class="delta ${pct >= 0 ? 'up' : 'down'}">${pct >= 0 ? '▲' : '▼'} ${Math.abs(pct)}% ${state.lang === 'ar' ? 'عن أمس' : 'vs yesterday'}</span>`;
   };
-  const stat = (ic, label, value, sub = '') => `<div class="card stat tone-${(statIdx++ % 4) + 1}"><div class="ic">${ic}</div><div class="stat-text"><b>${value}</b><span class="muted">${label}</span>${sub}</div></div>`;
+  const stat = (ic, label, value, sub = '') => `<div class="card stat tone-${(statIdx++ % 4) + 1}"><div class="ic">${ic}</div><div class="stat-text"><span class="muted">${label}</span><b>${value}</b>${sub}</div></div>`;
+  const arL = state.lang === 'ar';
   body.innerHTML = adminHead('' + t('dashboard')) + `
-    <div class="grid grid-4">
-      ${stat('💰', t('sales') + ' — ' + t('today'), money(d.today_sales), delta(d.today_sales, d.yesterday_sales || 0))}
-      ${stat('📦', t('orders') + ' — ' + t('today'), d.today_orders, delta(d.today_orders, d.yesterday_orders || 0))}
+    <div class="grid grid-4 admin-stats">
+      ${stat('💰', arL ? 'مبيعات اليوم' : 'Sales today', money(d.today_sales), delta(d.today_sales, d.yesterday_sales || 0))}
+      ${stat('📦', arL ? 'طلبات اليوم' : 'Orders today', d.today_orders, delta(d.today_orders, d.yesterday_orders || 0))}
       ${stat('🆕', t('new_orders'), d.new_orders)}
       ${stat('🧾', t('avg_order'), money(d.avg_order))}
-      ${stat('📈', t('sales') + ' — ' + t('week'), money(d.week_sales))}
-      ${stat('🗓️', t('sales') + ' — ' + t('month'), money(d.month_sales))}
+      ${stat('📈', arL ? 'مبيعات 7 أيام' : 'Sales · 7 days', money(d.week_sales))}
+      ${stat('🗓️', arL ? 'مبيعات 30 يوم' : 'Sales · 30 days', money(d.month_sales))}
       ${stat('👥', t('customers'), d.customers)}
-      ${stat('✅', t('completed') + ' / ❌ ' + t('cancelled'), d.completed_orders + ' / ' + d.cancelled_orders)}
+      ${stat('✅', t('completed') + ' / ' + t('cancelled'), d.completed_orders + ' / ' + d.cancelled_orders)}
     </div>
     ${(d.low_stock.length || d.pending_reviews || d.pending_payments) ? `<div class="card mt" style="border-color:var(--warning)">
       <h3>⚠️ ${state.lang === 'ar' ? 'تنبيهات تحتاج انتباهك' : 'Needs your attention'}</h3>
@@ -2787,7 +2835,7 @@ async function adminReports(body) {
   const load = async () => {
     const d = await api(`/api/admin/reports?from=${$('#rp-from').value}&to=${$('#rp-to').value}`);
     const max = Math.max(1, ...d.by_day.map(x => x.sales));
-    const stat = (ic, label, value) => `<div class="card stat"><div class="ic">${ic}</div><b>${value}</b><span class="muted">${label}</span></div>`;
+    const stat = (ic, label, value) => `<div class="card stat"><div class="ic">${ic}</div><div class="stat-text"><span class="muted">${label}</span><b>${value}</b></div></div>`;
     const table = (title, head, rows) => `<div class="card"><h3>${title}</h3><div class="tbl-wrap"><table class="tbl">
       <tr>${head.map(h => `<th>${h}</th>`).join('')}</tr>${rows.join('') || `<tr><td class="muted">${t('no_results')}</td></tr>`}</table></div></div>`;
     $('#rp-body').innerHTML = `

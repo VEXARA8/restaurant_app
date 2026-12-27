@@ -989,3 +989,24 @@ table.tbl th,table.tbl td{padding:.55rem .6rem}
   .service-card{padding:.75rem .85rem}
   .referral-code{flex-wrap:wrap;gap:.6rem}
 }
+
+/* محفظة وساعة سعيدة ورمز تسليم وورديات — هادية وصغيرة */
+.happy-banner{display:flex;align-items:center;gap:.7rem;flex-wrap:wrap;background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:.65rem .9rem;margin:.6rem 0;font-size:.85rem}
+.happy-banner .hb-ic{font-size:1.15rem}
+.happy-banner .hb-text{display:flex;flex-direction:column;gap:.05rem;flex:1;min-width:150px}
+.happy-banner .hb-text small{color:var(--muted)}
+.happy-banner .hb-count{font-weight:700;color:var(--primary);font-variant-numeric:tabular-nums}
+.happy-note{font-size:.82rem;color:var(--muted)}
+.wallet-card .wallet-balance{font-size:1.7rem;font-weight:800;margin:.2rem 0}
+.wallet-tx{padding:.35rem 0;border-bottom:1px dashed var(--border)}
+.wallet-tx:last-child{border-bottom:0}
+.wallet-check{border:1px solid var(--border);border-radius:12px;padding:.6rem .8rem}
+.delivery-code-box{display:flex;flex-direction:column;align-items:center;gap:.15rem;text-align:center;border:1.5px dashed var(--primary);border-radius:14px;padding:.7rem;margin:.7rem 0;font-size:.85rem}
+.delivery-code-box b{font-size:1.6rem;letter-spacing:.35em;font-variant-numeric:tabular-nums}
+.delivery-code-box small{color:var(--muted)}
+.shift-widget{margin-bottom:.6rem}
+.totals .grand.due{color:var(--primary)}
+@media (max-width:640px){
+  .happy-banner{gap:.5rem;padding:.55rem .7rem}
+  .delivery-code-box b{font-size:1.35rem}
+}

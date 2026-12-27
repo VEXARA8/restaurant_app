@@ -1,0 +1,1 @@
+{"description":"منصة مطعم إلكترونية متكاملة — طلب أونلاين وواتساب، لوحة إدارة، رتب وصلاحيات","engines":{"node":">=22.5"},"name":"restaurant-platform","private":true,"scripts":{"dev":"APP_ENV=development node server.js","start":"node server.js","test":"node test/smoke.mjs"},"version":"1.0.0"}

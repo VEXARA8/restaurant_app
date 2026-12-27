@@ -34,7 +34,7 @@ const I18N = {
     whatsapp_order: 'إرسال الطلب عبر واتساب', website_order: 'تأكيد الطلب من الموقع', proof: 'إثبات الدفع',
     upload_proof: 'ارفع صورة إثبات الدفع', use_points: 'استبدال نقاطي', points_discount: 'خصم النقاط',
     payment_fee: 'رسوم الدفع', grand_total: 'الإجمالي النهائي', order_details: 'تفاصيل الطلب', status: 'الحالة',
-    dashboard: 'لوحة المعلومات', orders: 'الطلبات', products: 'المنتجات', coupons: 'العروض والكوبونات',
+    dashboard: 'لوحة المعلومات', orders: 'الطلبات', kitchen: 'شاشة المطبخ', products: 'المنتجات', coupons: 'العروض والكوبونات',
     customers: 'العملاء', staff: 'الموظفون', roles: 'الرتب والصلاحيات', payments: 'المدفوعات', reports: 'التقارير',
     settings: 'الإعدادات', audit: 'سجل العمليات', reviews_admin: 'التقييمات', backup: 'النسخ الاحتياطي',
     sales: 'المبيعات', today: 'اليوم', week: 'آخر 7 أيام', month: 'آخر 30 يوم', avg_order: 'متوسط الطلب',
@@ -80,7 +80,7 @@ const I18N = {
     whatsapp_order: 'Send order via WhatsApp', website_order: 'Confirm order on website', proof: 'Payment proof',
     upload_proof: 'Upload payment proof image', use_points: 'Redeem my points', points_discount: 'Points discount',
     payment_fee: 'Payment fee', grand_total: 'Grand total', order_details: 'Order details', status: 'Status',
-    dashboard: 'Dashboard', orders: 'Orders', products: 'Products', coupons: 'Offers & coupons',
+    dashboard: 'Dashboard', orders: 'Orders', kitchen: 'Kitchen screen', products: 'Products', coupons: 'Offers & coupons',
     customers: 'Customers', staff: 'Staff', roles: 'Roles & permissions', payments: 'Payments', reports: 'Reports',
     settings: 'Settings', audit: 'Audit log', reviews_admin: 'Reviews', backup: 'Backup',
     sales: 'Sales', today: 'Today', week: 'Last 7 days', month: 'Last 30 days', avg_order: 'Average order',
@@ -113,6 +113,97 @@ const fmtDate = iso => iso ? new Date(iso).toLocaleString(state.lang === 'ar' ? 
 const stars = r => r ? '★'.repeat(Math.round(r)) + '☆'.repeat(5 - Math.round(r)) : '';
 const IMG_FALLBACK = 'data:image/svg+xml;utf8,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="800" height="600"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#f2a03d"/><stop offset="1" stop-color="#e4572e"/></linearGradient></defs><rect fill="url(#g)" width="800" height="600"/><text x="50%" y="54%" font-size="150" text-anchor="middle">🍽️</text></svg>');
 const imgTag = (src, alt, cls = '') => `<img class="${cls}" src="${esc(src || IMG_FALLBACK)}" alt="${esc(alt || '')}" loading="lazy" onerror="this.onerror=null;this.src='${IMG_FALLBACK}'">`;
+
+
+/* ===== Shared helpers: countdowns, charts, elapsed time ===== */
+const ar = () => state.lang === 'ar';
+function fmtRemaining(ms) {
+  if (ms <= 0) return ar() ? 'انتهى العرض' : 'Offer ended';
+  const sec = Math.floor(ms / 1000), d = Math.floor(sec / 86400), h = Math.floor(sec % 86400 / 3600),
+    m = Math.floor(sec % 3600 / 60), ss = sec % 60;
+  const pad = n => String(n).padStart(2, '0');
+  if (d > 0) return ar() ? `باقي ${d} يوم و${h} ساعة` : `${d}d ${h}h left`;
+  return (ar() ? 'ينتهي خلال ' : 'Ends in ') + `${pad(h)}:${pad(m)}:${pad(ss)}`;
+}
+let countdownTimer = null;
+function startCountdowns(root = document) {
+  const els = $$('[data-countdown]', root);
+  if (!els.length) return;
+  const tick = () => {
+    let alive = false;
+    els.forEach(el => {
+      if (!document.contains(el)) return;
+      alive = true;
+      el.textContent = '⏳ ' + fmtRemaining(new Date(el.dataset.countdown).getTime() - Date.now());
+    });
+    if (!alive && countdownTimer) { clearInterval(countdownTimer); countdownTimer = null; }
+  };
+  tick();
+  if (countdownTimer) clearInterval(countdownTimer);
+  countdownTimer = setInterval(tick, 1000);
+}
+const elapsedLabel = iso => {
+  const mins = Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 60000));
+  if (mins < 1) return ar() ? 'الآن' : 'just now';
+  if (mins < 60) return ar() ? `منذ ${mins} دقيقة` : `${mins} min ago`;
+  const h = Math.floor(mins / 60);
+  return ar() ? `منذ ${h} ساعة و${mins % 60} دقيقة` : `${h}h ${mins % 60}m ago`;
+};
+/* Real SVG charts from live data (no chart library needed) */
+function lineChartSvg(points, valueKey = 'sales') {
+  if (!points.length) return `<p class="muted">${t('no_results')}</p>`;
+  const W = 720, H = 220, padL = 8, padR = 8, padT = 18, padB = 30;
+  const max = Math.max(1, ...points.map(x => x[valueKey] || 0));
+  const x = i => padL + i * (W - padL - padR) / Math.max(1, points.length - 1);
+  const y = v => H - padB - (v / max) * (H - padT - padB);
+  const line = points.map((pt, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${y(pt[valueKey] || 0).toFixed(1)}`).join(' ');
+  const area = `${line} L${x(points.length - 1).toFixed(1)},${H - padB} L${x(0).toFixed(1)},${H - padB} Z`;
+  const grid = [0, .25, .5, .75, 1].map(f => {
+    const gy = y(max * f);
+    return `<line x1="${padL}" x2="${W - padR}" y1="${gy}" y2="${gy}" class="chart-grid"/>
+      <text x="${W - padR}" y="${gy - 4}" class="chart-axis" text-anchor="end">${money(Math.round(max * f))}</text>`;
+  }).join('');
+  const dots = points.map((pt, i) => `<circle cx="${x(i)}" cy="${y(pt[valueKey] || 0)}" r="4" class="chart-dot">
+    <title>${esc(pt.date)}: ${money(pt[valueKey] || 0)}${pt.orders != null ? ' · ' + pt.orders + ' ' + t('orders') : ''}</title></circle>`).join('');
+  const labels = points.map((pt, i) => (i % Math.ceil(points.length / 7) === 0 || i === points.length - 1)
+    ? `<text x="${x(i)}" y="${H - 8}" class="chart-axis" text-anchor="middle">${esc(String(pt.date).slice(5))}</text>` : '').join('');
+  return `<svg class="svg-chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="${t('sales')}">
+    <defs><linearGradient id="chartFill" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="var(--primary)" stop-opacity=".38"/>
+      <stop offset="1" stop-color="var(--primary)" stop-opacity=".03"/></linearGradient></defs>
+    ${grid}<path d="${area}" fill="url(#chartFill)"/><path d="${line}" class="chart-line"/>${dots}${labels}</svg>`;
+}
+function hBarSvg(rows) {
+  if (!rows.length) return `<p class="muted">${t('no_results')}</p>`;
+  const max = Math.max(1, ...rows.map(r => r.value));
+  return `<div class="hbars">${rows.map(r => `<div class="hbar-row">
+    <span class="hbar-label" title="${esc(r.label)}">${esc(r.label)}</span>
+    <span class="hbar-track"><span class="hbar-fill" style="width:${Math.max(2, r.value / max * 100)}%"></span></span>
+    <b class="hbar-value">${esc(r.display)}</b></div>`).join('')}</div>`;
+}
+function donutSvg(parts) {
+  const total = parts.reduce((a, x) => a + x.value, 0);
+  if (!total) return `<p class="muted">${t('no_results')}</p>`;
+  const colors = ['var(--primary)', 'var(--info)', 'var(--success)', 'var(--violet)', 'var(--warning)', '#0ea5a4'];
+  const R = 70, C = 2 * Math.PI * R;
+  let offset = 0;
+  const segs = parts.map((x, i) => {
+    const frac = x.value / total;
+    const seg = `<circle cx="90" cy="90" r="${R}" class="donut-seg" stroke="${colors[i % colors.length]}"
+      stroke-dasharray="${(frac * C).toFixed(1)} ${C.toFixed(1)}" stroke-dashoffset="${(-offset * C).toFixed(1)}">
+      <title>${esc(x.label)}: ${esc(x.display)} (${Math.round(frac * 100)}%)</title></circle>`;
+    offset += frac;
+    return seg;
+  }).join('');
+  const legend = parts.map((x, i) => `<div class="donut-legend-row">
+    <span class="donut-dot" style="background:${colors[i % colors.length]}"></span>
+    <span>${esc(x.label)}</span><b>${esc(x.display)}</b><span class="muted">${Math.round(x.value / total * 100)}%</span></div>`).join('');
+  return `<div class="donut-wrap"><svg viewBox="0 0 180 180" class="donut" role="img">
+    <circle cx="90" cy="90" r="${R}" class="donut-bg"/>${segs}
+    <text x="90" y="86" text-anchor="middle" class="donut-total">${esc(money(total))}</text>
+    <text x="90" y="108" text-anchor="middle" class="chart-axis">${t('total')}</text></svg>
+    <div class="donut-legend">${legend}</div></div>`;
+}
 
 function csrf() { const m = document.cookie.match(/(?:^|;\s*)csrf=([^;]+)/); return m ? decodeURIComponent(m[1]) : ''; }
 const genericError = () => state.lang === 'ar' ? 'حدث خطأ غير متوقع، حاول مرة أخرى' : 'Something went wrong, please try again';
@@ -204,7 +295,7 @@ function addToCart(item, openDrawer = true, silent = false) {
   const found = state.cart.find(i => cartKey(i) === key);
   if (found) found.qty = Math.min(99, found.qty + item.qty); else state.cart.push(item);
   saveCart();
-  if (!silent) toast(t('added') + ' ✓', 'success');
+  if (!silent) toast(t('added'), 'success');
   if (openDrawer) openCartDrawer();
 }
 const cartQtyOf = productId => state.cart.filter(i => i.product_id === productId).reduce((sum, i) => sum + i.qty, 0);
@@ -243,6 +334,20 @@ function bindCartLines(root, rerender) {
   $$('[data-cart-dec]', root).forEach(b => b.onclick = () => { const i = +b.dataset.cartDec; state.cart[i].qty--; if (state.cart[i].qty < 1) state.cart.splice(i, 1); saveCart(); rerender(); });
   $$('[data-cart-del]', root).forEach(b => b.onclick = () => { state.cart.splice(+b.dataset.cartDel, 1); saveCart(); rerender(); });
 }
+
+function minOrderProgressHtml() {
+  const min = Number(state.settings.min_order || 0);
+  if (!min || !state.cart.length) return '';
+  const subtotal = cartEstimate();
+  const pct = Math.min(100, Math.round(subtotal / min * 100));
+  const left = Math.max(0, min - subtotal);
+  return `<div class="min-progress ${left ? '' : 'done'}">
+    <div class="spread small"><b>${left
+      ? (ar() ? `باقي ${money(left)} وتكمل الحد الأدنى للطلب` : `${money(left)} away from the minimum order`)
+      : (ar() ? 'تمام، وصلت للحد الأدنى للطلب' : 'Minimum order reached')}</b><span>${pct}%</span></div>
+    <div class="min-progress-track"><span style="width:${pct}%"></span></div>
+    <div class="small muted">${t('min_order')}: ${money(min)}</div></div>`;
+}
 function openCartDrawer() {
   const render = () => {
     $('#drawer-root').innerHTML = `<div class="overlay" data-close-drawer></div>
@@ -251,6 +356,7 @@ function openCartDrawer() {
       <button class="icon-btn" data-close-drawer>✕</button></div>
       <div class="drawer-body">${cartLinesHtml()}</div>
       ${state.cart.length ? `<div class="drawer-foot">
+        ${minOrderProgressHtml()}
         <div class="totals"><div><span>${t('subtotal')}</span><b>${money(cartEstimate())}</b></div>
         <div class="small muted"><span>${state.lang === 'ar' ? 'رسوم التوصيل والخصومات تُحسب عند إتمام الطلب' : 'Delivery & discounts calculated at checkout'}</span></div></div>
         <a class="btn block mt" href="#/checkout" data-close-drawer>${t('checkout')} ←</a>
@@ -352,7 +458,8 @@ function productCard(p) {
       <a href="#/product/${p.id}"><h3>${esc(L(p, 'name'))}</h3></a>
       ${p.rating ? `<div class="small"><span class="stars">${stars(p.rating)}</span> ${p.rating} (${p.rating_count})</div>` : ''}
       <p class="desc">${esc(L(p, 'desc'))}</p>
-      <div class="small muted meta-row">⏱️ ${p.prep_minutes} ${t('prep')}${p.sold ? ` · 🔥 ${p.sold} ${state.lang === 'ar' ? 'طلب' : 'orders'}` : ''}</div>
+      <div class="small muted meta-row">${p.prep_minutes} ${t('prep')}${p.sold ? ` · ${p.sold} ${state.lang === 'ar' ? 'طلب' : 'orders'}` : ''}
+        <button class="link-btn quick-view-btn" data-quick-view="${p.id}">${state.lang === 'ar' ? 'عرض سريع' : 'Quick view'}</button></div>
       <div class="spread price-row">
         <span class="price">${money(p.price)}${p.compare_price > p.price ? `<del>${money(p.compare_price)}</del>` : ''}</span>
         ${inCart ? `<span class="qty card-qty" aria-label="${t('qty')}">
@@ -363,6 +470,42 @@ function productCard(p) {
     </div>
   </article>`;
 }
+
+function openQuickView(p) {
+  const hasOptions = p.options && p.options.length;
+  let qty = 1;
+  const box = openModal(`<div class="quick-view">
+    <div class="qv-media">${imgTag(p.image, L(p, 'name'))}</div>
+    <div class="qv-body">
+      <h3>${esc(L(p, 'name'))}</h3>
+      ${p.rating ? `<div><span class="stars">${stars(p.rating)}</span> <b>${p.rating}</b> <span class="muted">(${p.rating_count} ${t('rating_word')})</span></div>` : ''}
+      <p class="muted">${esc(L(p, 'desc'))}</p>
+      ${L(p, 'ingredients') ? `<p class="small"><b>${t('ingredients')}:</b> ${esc(L(p, 'ingredients'))}</p>` : ''}
+      <div class="flex"><span class="price" style="font-size:1.5rem">${money(p.price)}</span>
+      ${p.compare_price > p.price ? `<del class="muted">${money(p.compare_price)}</del><span class="tag sale">-${p.discount_percent}%</span>` : ''}
+      <span class="chip">${p.prep_minutes} ${t('prep')}</span></div>
+      ${hasOptions ? `<p class="small muted">${ar() ? 'الوجبة دي ليها أحجام وإضافات، اخترها من صفحة المنتج.' : 'This dish has sizes and extras — choose them on the product page.'}</p>` : ''}
+      <div class="spread mt">
+        <span class="qty"><button id="qv-dec" aria-label="−">−</button><b id="qv-qty">1</b><button id="qv-inc" aria-label="+">+</button></span>
+        <b class="price" id="qv-total">${money(p.price)}</b>
+      </div>
+      <div class="flex mt">
+        ${hasOptions
+          ? `<a class="btn" href="#/product/${p.id}" id="qv-details" style="flex:1">${ar() ? 'اختر الحجم والإضافات' : 'Choose size & extras'}</a>`
+          : `<button class="btn" id="qv-add" style="flex:1" ${p.track_stock && p.stock <= 0 ? 'disabled' : ''}>${p.track_stock && p.stock <= 0 ? t('sold_out') : t('add_cart')}</button>`}
+        <a class="btn ghost" href="#/product/${p.id}" id="qv-page">${ar() ? 'كل التفاصيل' : 'Full details'}</a>
+      </div>
+    </div></div>`, true);
+  const paint = () => { $('#qv-qty', box).textContent = qty; $('#qv-total', box).textContent = money(p.price * qty); };
+  $('#qv-inc', box).onclick = () => { qty = Math.min(99, qty + 1); paint(); };
+  $('#qv-dec', box).onclick = () => { qty = Math.max(1, qty - 1); paint(); };
+  const add = $('#qv-add', box);
+  if (add) add.onclick = () => {
+    addToCart({ product_id: p.id, qty, option_ids: [], removed: '', notes: '', _name: L(p, 'name'), _image: p.image, _unit: p.price, _options: [] }, false);
+    closeModal(); openCartDrawer();
+  };
+  $$('#qv-details, #qv-page', box).forEach(a => a.onclick = closeModal);
+}
 function bindProductCards(root, products, onCartChange) {
   const byId = Object.fromEntries(products.map(p => [p.id, p]));
   const quickAdd = (p, openDrawer) => {
@@ -371,6 +514,7 @@ function bindProductCards(root, products, onCartChange) {
     addToCart({ product_id: p.id, qty: 1, option_ids: [], removed: '', notes: '', _name: L(p, 'name'), _image: p.image, _unit: p.price, _options: [] }, openDrawer, !openDrawer);
     return true;
   };
+  $$('[data-quick-view]', root).forEach(b => b.onclick = () => { const p = byId[b.dataset.quickView]; if (p) openQuickView(p); });
   $$('[data-quick-add]', root).forEach(b => b.onclick = () => {
     const p = byId[b.dataset.quickAdd]; if (!p) return;
     if (quickAdd(p, true) && onCartChange) onCartChange();
@@ -444,13 +588,13 @@ async function viewHome(app) {
   app.innerHTML = `<div class="container">
     <section class="hero">${imgTag(s.hero_image, '', 'bg')}
       <div class="hero-in">
-        <span class="tag feat" style="font-size:.9rem">🔥 ${esc(S('restaurant_name'))}</span>
+        <span class="tag feat" style="font-size:.9rem">${esc(S('restaurant_name'))}</span>
         <h1>${esc(S('tagline'))}</h1>
         <p>${esc(S('about'))}</p>
-        <div class="cta"><a class="btn" href="#/menu">🍽️ ${t('browse_menu')}</a>
-        <a class="btn ghost" href="#/menu?sale=1">🎁 ${t('offers')}</a></div>
+        <div class="cta"><a class="btn" href="#/menu">${t('browse_menu')}</a>
+        <a class="btn ghost" href="#/menu?sale=1">${t('offers')}</a></div>
         <form class="hero-search" id="hero-search" role="search">
-          <input class="input" id="hero-q" type="search" placeholder="🔎 ${t('search')}" aria-label="${t('search')}">
+          <input class="input" id="hero-q" type="search" placeholder="${t('search')}" aria-label="${t('search')}">
           <button class="btn" type="submit">${state.lang === 'ar' ? 'ابحث' : 'Search'}</button>
         </form>
         <div class="hero-stats" id="hero-stats"></div>
@@ -458,10 +602,11 @@ async function viewHome(app) {
     </section>
     <div id="offers-ticker"></div>
     ${localStorage.getItem('installDismissed') ? '' : installBannerHtml()}
-    <section class="section" style="padding-top:.6rem">${sectionHead('🍴', t('categories'), '#/menu')}
+    <section class="section" style="padding-top:.6rem">${sectionHead('', t('categories'), '#/menu')}
       <div class="cat-rail">${state.categories.map(c => `
         <a class="card cat-card" href="#/menu?category=${c.id}"><div class="ic">${esc(c.icon || '🍽️')}</div><h3>${esc(L(c, 'name'))}</h3></a>`).join('')}
       </div></section>
+    <div id="home-personal"></div>
     <div id="home-sections">${skeletonGrid(3)}</div>
     <section class="section"><div class="grid grid-2">
       <div class="card"><div class="kicker" style="color:var(--primary);font-weight:800">${t('about')}</div>
@@ -470,7 +615,7 @@ async function viewHome(app) {
           ${String(S('features') || '').split('|').filter(Boolean).map((f, i) => `
             <div class="feature"><div class="ic">${['🌿', '🛵', '💰', '💬', '⭐', '👨‍🍳'][i % 6]}</div><div><b>${esc(f)}</b></div></div>`).join('')}
         </div></div>
-      <div class="card"><h2>📍 ${t('branches')} & ${t('contact')}</h2>
+      <div class="card"><h2>${t('branches')} & ${t('contact')}</h2>
         ${state.branches.map(b => `<div class="mb"><b>🏪 ${esc(L(b, 'name'))}</b>
           <div class="muted small">${esc(L(b, 'address') || '')}</div>
           <div class="small">🕐 ${esc(L(b, 'hours') || S('hours'))} · 🛵 ${t('eta')}: ${b.eta_minutes} ${t('minutes')} · ${t('delivery_fee')}: ${b.delivery_fee ? money(b.delivery_fee) : t('free')}</div>
@@ -501,11 +646,12 @@ async function viewHome(app) {
     <section class="section" style="padding-top:.4rem">${sectionHead(kicker, title, link)}
     <div class="grid grid-3">${products.slice(0, 6).map(productCard).join('')}</div></section>` : '';
   $('#home-sections').innerHTML =
-    (coupons.coupons.length ? `<section class="section" style="padding-top:.4rem">${sectionHead('🎁', t('offers_title'))}
+    (coupons.coupons.length ? `<section class="section" style="padding-top:.4rem">${sectionHead('', t('offers_title'))}
       <div class="grid grid-3">${coupons.coupons.map(c => `<div class="card center">
         <div style="font-size:2rem">🎟️</div><h3>${esc(L(c, 'name') || c.code)}</h3>
         <p class="muted">${c.type === 'percent' ? c.value + '%' : money(c.value)} ${t('discount')}${c.min_order ? ' · ' + t('min_order') + ' ' + money(c.min_order) : ''}${c.ends_at ? ' · ' + t('until') + ' ' + fmtDate(c.ends_at) : ''}</p>
-        <button class="chip" data-copy="${esc(c.code)}">${t('offer_code')}: <b>${esc(c.code)}</b> 📋</button></div>`).join('')}</div></section>` : '') +
+        ${c.ends_at ? `<div class="coupon-countdown" data-countdown="${esc(c.ends_at)}"></div>` : ''}
+        <button class="chip" data-copy="${esc(c.code)}">${t('offer_code')}: <b>${esc(c.code)}</b></button></div>`).join('')}</div></section>` : '') +
     block('🎁', t('offers_title'), '#/menu?sale=1', sale.products) +
     block('⭐', t('bestsellers'), '#/menu?flag=bestseller', best.products) +
     block('👨‍🍳', t('featured'), '#/menu', feat.products) +
@@ -516,6 +662,38 @@ async function viewHome(app) {
     const q = $('#hero-q', app).value.trim();
     location.hash = '#/menu' + (q ? '?q=' + encodeURIComponent(q) : '');
   };
+
+  if (state.user && !isStaffUser()) {
+    Promise.all([
+      api('/api/account/orders').catch(() => ({ orders: [] })),
+      api('/api/account/favorites').catch(() => ({ products: [] })),
+    ]).then(([{ orders }, { products: favs }]) => {
+      const box = $('#home-personal', app);
+      if (!box || !document.contains(box)) return;
+      const last = orders[0];
+      box.innerHTML =
+        (last ? `<section class="section" style="padding-top:.4rem"><div class="card reorder-card">
+          <div><b>${ar() ? 'طلبك اللي فات' : 'Your last order'} — ${esc(last.code)}</b>
+          <div class="small muted">${fmtDate(last.created_at)} · ${money(last.total)} · ${last.items.map(i => esc(ar() ? i.name_ar : (i.name_en || i.name_ar)) + ' × ' + i.qty).join('، ')}</div></div>
+          <div class="flex"><button class="btn sm" id="home-reorder">${t('reorder')}</button>
+          <a class="btn ghost sm" href="#/track?code=${esc(last.code)}&phone=${encodeURIComponent(last.phone)}">${t('track')}</a></div>
+        </div></section>` : '') +
+        (favs.length ? `<section class="section" style="padding-top:.4rem">${sectionHead('', t('favorites'), '#/account?tab=favorites')}
+          <div class="grid grid-3">${favs.slice(0, 3).map(productCard).join('')}</div></section>` : '');
+      bindProductCards(box, favs, () => viewHome(app));
+      const ro = $('#home-reorder', box);
+      if (ro) ro.onclick = async () => {
+        busy(ro);
+        try {
+          const { items } = await api('/api/orders/' + last.id + '/reorder', { method: 'POST', body: {} });
+          await hydrateCartItems(items);
+          toast(t('added'), 'success'); openCartDrawer();
+        } catch (e) { toast(friendlyError(e), 'error'); }
+        busy(ro, false);
+      };
+      observeReveals(box);
+    });
+  }
   bindInstallBanner(app);
   if (coupons.coupons.length) {
     const items = coupons.coupons.map(c =>
@@ -524,10 +702,11 @@ async function viewHome(app) {
       <div class="ticker-track">${items}${items.replaceAll('ticker-item', 'ticker-item" aria-hidden="true')}</div></div>`;
   }
   bindProductCards(app, all, () => viewHome(app));
+  startCountdowns(app);
   observeReveals(app);
   $$('[data-copy]', app).forEach(b => b.onclick = () => { navigator.clipboard?.writeText(b.dataset.copy); toast('📋 ' + b.dataset.copy, 'success'); });
   if (reviews.reviews.length) {
-    $('#home-reviews').innerHTML = sectionHead('💬', t('reviews')) + `<div class="grid grid-3">
+    $('#home-reviews').innerHTML = sectionHead('', t('reviews')) + `<div class="grid grid-3">
       ${reviews.reviews.slice(0, 6).map(r => `<div class="card review-card">
         <div class="who"><span class="avatar">${esc((r.user_name || '؟')[0])}</span>
         <div><b>${esc(r.user_name)}</b><div class="stars">${stars(r.rating)}</div></div></div>
@@ -540,10 +719,10 @@ async function viewHome(app) {
 async function viewMenu(app, params) {
   let category = params.category || '', q = params.q || '', sort = 'default', branch = '', sale = !!params.sale, flag = params.flag || '';
   app.innerHTML = `<div class="container section">
-    ${sectionHead('🍽️', t('menu'))}
+    ${sectionHead('', t('menu'))}
     <div class="menu-tools">
     <div class="toolbar">
-      <input class="input grow" id="m-search" type="search" value="${esc(q)}" placeholder="🔎 ${t('search')}" aria-label="${t('search')}">
+      <input class="input grow" id="m-search" type="search" value="${esc(q)}" placeholder="${t('search')}" aria-label="${t('search')}">
       <select class="input" id="m-sort" style="width:auto">
         <option value="default">${t('sort')}: ${t('default_sort')}</option>
         <option value="popular">${t('popular')}</option><option value="rating">${t('rating')}</option>
@@ -647,12 +826,12 @@ async function viewProduct(app, id) {
         </div>
       </div>
     </div>
-    ${data.reviews.length ? `<section class="section">${sectionHead('💬', t('reviews'))}
+    ${data.reviews.length ? `<section class="section">${sectionHead('', t('reviews'))}
       <div class="grid grid-3">${data.reviews.map(r => `<div class="card review-card">
         <div class="who"><span class="avatar">${esc((r.user_name || '؟')[0])}</span><div><b>${esc(r.user_name)}</b>
         <div class="stars">${stars(r.rating)}</div></div></div><p>${esc(r.comment)}</p>
         <div class="small muted">${fmtDate(r.created_at)}</div></div>`).join('')}</div></section>` : ''}
-    ${data.related.length ? `<section class="section">${sectionHead('🍽️', t('related'))}
+    ${data.related.length ? `<section class="section">${sectionHead('', t('related'))}
       <div class="grid grid-3">${data.related.map(productCard).join('')}</div></section>` : ''}
   </div>`;
   bindProductCards(app, data.related, () => viewProduct(app, id));
@@ -689,9 +868,9 @@ async function viewProduct(app, id) {
 function viewCart(app) {
   const render = () => {
     app.innerHTML = `<div class="container section" style="max-width:820px">
-      ${sectionHead('🛒', t('cart'))}
+      ${sectionHead('', t('cart'))}
       <div class="card">${cartLinesHtml()}
-      ${state.cart.length ? `<div class="totals mt"><div><span>${t('subtotal')}</span><b>${money(cartEstimate())}</b></div></div>
+      ${state.cart.length ? `${minOrderProgressHtml()}<div class="totals mt"><div><span>${t('subtotal')}</span><b>${money(cartEstimate())}</b></div></div>
       <a class="btn block mt" href="#/checkout">${t('checkout')} ←</a>` : ''}</div></div>`;
     bindCartLines(app, render);
   };
@@ -708,8 +887,10 @@ async function viewCheckout(app) {
   let addresses = [];
   if (state.user) { try { addresses = (await api('/api/account/addresses')).addresses; } catch {} }
   const branch0 = state.branches.find(b => b.accepting_orders) || state.branches[0];
+  let draft = {};
+  try { draft = JSON.parse(localStorage.getItem('checkoutDraft') || '{}'); } catch {}
   app.innerHTML = `<div class="container section">
-    ${sectionHead('🧾', t('checkout'))}
+    ${sectionHead('', t('checkout'))}
     ${!state.user ? `<div class="card mb">👋 ${t('guest_note')} — <a href="#/login" style="color:var(--primary);font-weight:800">${t('login')}</a> ${t('or')} <a href="#/register" style="color:var(--primary);font-weight:800">${t('register')}</a></div>` : ''}
     <div class="steps">
       <div class="step active">1️⃣ ${state.lang === 'ar' ? 'بياناتك والعنوان' : 'Your details'}</div>
@@ -718,13 +899,13 @@ async function viewCheckout(app) {
     </div>
     <form id="co-form"><div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(320px,1fr));align-items:start">
       <div class="card">
-        <h3>👤 ${state.lang === 'ar' ? 'بيانات العميل' : 'Customer details'}</h3>
+        <h3>${state.lang === 'ar' ? 'بيانات العميل' : 'Customer details'}</h3>
         <div class="form-grid">
-          <div class="field"><label>${t('name')} *</label><input class="input" name="customer_name" required value="${esc(state.user?.name || '')}"></div>
-          <div class="field"><label>${t('phone')} *</label><input class="input" name="phone" required inputmode="tel" value="${esc(state.user?.phone || '')}" placeholder="01xxxxxxxxx"></div>
-          <div class="field"><label>${t('email')}</label><input class="input" name="email" type="email" value="${esc(state.user?.email || '')}"></div>
+          <div class="field"><label>${t('name')} *</label><input class="input" name="customer_name" required value="${esc(state.user?.name || draft.customer_name || '')}"></div>
+          <div class="field"><label>${t('phone')} *</label><input class="input" name="phone" required inputmode="tel" value="${esc(state.user?.phone || draft.phone || '')}" placeholder="01xxxxxxxxx"></div>
+          <div class="field"><label>${t('email')}</label><input class="input" name="email" type="email" value="${esc(state.user?.email || draft.email || '')}"></div>
         </div>
-        <h3 class="mt">🏪 ${t('branch')}</h3>
+        <h3 class="mt">${t('branch')}</h3>
         <div class="field"><select class="input" name="branch_id" id="co-branch">
           ${state.branches.map(b => `<option value="${b.id}" ${branch0 && b.id === branch0.id ? 'selected' : ''} ${!b.accepting_orders ? 'disabled' : ''}>
             ${esc(L(b, 'name'))}${!b.accepting_orders ? ' — ' + (state.lang === 'ar' ? 'لا يستقبل طلبات' : 'not accepting') : ''}</option>`).join('')}
@@ -739,7 +920,7 @@ async function viewCheckout(app) {
             <select class="input" id="co-saved"><option value="">— ${t('new_address')} —</option>
             ${addresses.map(a => `<option value="${a.id}">${esc(a.label)}: ${esc([a.city, a.area, a.street].filter(Boolean).join('، '))}</option>`).join('')}</select></div>` : ''}
           <div class="field"><label>${t('address')} *</label>
-            <textarea class="input" name="address" id="co-address" placeholder="${state.lang === 'ar' ? 'المدينة، الحي، الشارع، المبنى، الدور، الشقة، علامة مميزة' : 'City, area, street, building, floor, apartment, landmark'}"></textarea></div>
+            <textarea class="input" name="address" id="co-address" placeholder="${state.lang === 'ar' ? 'المدينة، الحي، الشارع، المبنى، الدور، الشقة، علامة مميزة' : 'City, area, street, building, floor, apartment, landmark'}">${esc(draft.address || '')}</textarea></div>
           <div class="field"><label>🗺️ ${t('map_pick')}</label>
             <div id="co-map" style="height:240px;border-radius:14px;overflow:hidden;background:var(--surface2)"></div>
             <div class="flex mt"><button type="button" class="btn ghost sm" id="co-geo">📍 ${t('use_location')}</button>
@@ -748,10 +929,11 @@ async function viewCheckout(app) {
         </div>
         ${s.allow_scheduling ? `<div class="field"><label>🕐 ${t('scheduled')}</label>
           <input class="input" type="datetime-local" name="scheduled_at"></div>` : ''}
-        <div class="field"><label>${t('notes')}</label><textarea class="input" name="notes" maxlength="600"></textarea></div>
+        <div class="field"><label>${t('notes')}</label><textarea class="input" name="notes" maxlength="600">${esc(draft.notes || '')}</textarea></div>
+        <p class="small muted">${state.lang === 'ar' ? 'بياناتك بتتحفظ على جهازك بس عشان متكتبهاش كل مرة.' : 'Your details are saved on this device only, so you do not retype them.'}</p>
       </div>
-      <div>
-        <div class="card mb"><h3>💳 ${t('payment')}</h3><div id="co-payments">
+      <div class="checkout-summary">
+        <div class="card mb"><h3>${t('payment')}</h3><div id="co-payments">
           ${state.paymentMethods.map((m, i) => `<label class="option-row ${i === 0 ? 'sel' : ''}">
             <span class="check"><input type="radio" name="payment_method" value="${esc(m.code)}" ${i === 0 ? 'checked' : ''}>
             ${m.type === 'cash' ? '💵' : m.type === 'wallet' ? '📱' : m.type === 'gateway' ? '💳' : '🏦'} ${esc(L(m, 'name'))}</span>
@@ -762,7 +944,7 @@ async function viewCheckout(app) {
             <input class="input" type="file" id="co-proof" accept="image/*"></div>
         </div>
         <div class="card">
-          <h3>🧾 ${t('order_details')}</h3>
+          <h3>${t('order_details')}</h3>
           <div id="co-lines">${cartLinesHtml()}</div>
           <div class="flex mt"><input class="input" id="co-coupon" placeholder="🎟️ ${t('coupon')}" style="flex:1">
             <button type="button" class="btn ghost" id="co-coupon-btn">${t('apply')}</button></div>
@@ -781,6 +963,13 @@ async function viewCheckout(app) {
     </div></form>
   </div>`;
   let fulfillment = 'delivery', lat = '', lng = '', proofFile = '', couponApplied = '';
+  const saveDraft = () => {
+    const f = $('#co-form'); if (!f) return;
+    localStorage.setItem('checkoutDraft', JSON.stringify({
+      customer_name: f.customer_name.value, phone: f.phone.value, email: f.email.value,
+      address: $('#co-address')?.value || '', notes: f.notes.value,
+    }));
+  };
   const form = $('#co-form');
   const branchSelect = $('#co-branch'), zoneSelect = $('#co-zone');
   const fillZones = () => {
@@ -896,6 +1085,7 @@ async function viewCheckout(app) {
     try {
       const r = await api('/api/orders', { method: 'POST', body: payload(channel) });
       state.cart = []; saveCart(false);
+      localStorage.removeItem('checkoutDraft');
       if (r.whatsapp_url) window.open(r.whatsapp_url, '_blank');
       app.innerHTML = `<div class="container section" style="max-width:640px"><div class="card center">
         <div style="font-size:4rem">🎉</div><h2>${t('order_success')}</h2>
@@ -913,6 +1103,7 @@ async function viewCheckout(app) {
   form.onsubmit = e => { e.preventDefault(); submit('web', $('#co-submit-web')); };
   const waBtn = $('#co-submit-wa');
   if (waBtn) waBtn.onclick = () => submit('whatsapp', waBtn);
+  form.addEventListener('input', saveDraft);
   fillZones();
   refreshQuote();
 }
@@ -964,7 +1155,7 @@ function showInvoice(o) {
 }
 async function viewTrack(app, params) {
   app.innerHTML = `<div class="container section" style="max-width:760px">
-    ${sectionHead('📦', t('track'))}
+    ${sectionHead('', t('track'))}
     <form class="card" id="track-form"><div class="form-grid">
       <div class="field"><label>${t('order_code')}</label><input class="input" name="code" required value="${esc(params.code || '')}" placeholder="R-20261227-1234"></div>
       <div class="field"><label>${t('phone')}</label><input class="input" name="phone" required value="${esc(params.phone || state.user?.phone || '')}"></div>
@@ -976,27 +1167,41 @@ async function viewTrack(app, params) {
     try {
       const { order: o } = await api('/api/orders/track?code=' + encodeURIComponent(code) + '&phone=' + encodeURIComponent(phone));
       const idx = STATUS_FLOW.indexOf(o.status);
+      const flow = STATUS_FLOW.filter(st => o.fulfillment === 'delivery' || st !== 'out_for_delivery');
+      const progressPct = o.status === 'cancelled' ? 0 : Math.round(idx / Math.max(1, STATUS_FLOW.length - 1) * 100);
       box.innerHTML = `<div class="card">
         <div class="spread"><h3 style="margin:0">${esc(o.code)}</h3>${statusPill(o.status)}</div>
         <p class="muted small">${fmtDate(o.created_at)} · ${esc(state.lang === 'ar' ? o.branch_name_ar : o.branch_name_en)} ·
         ${o.fulfillment === 'delivery' ? '🛵 ' + t('delivery') : '🏪 ' + t('pickup')}</p>
         ${o.status === 'cancelled' ? `<p style="color:var(--danger);font-weight:700">${t('cancelled')}${o.cancel_reason ? ': ' + esc(o.cancel_reason) : ''}</p>` : `
-        <div class="timeline">${STATUS_FLOW.filter(st => o.fulfillment === 'delivery' || st !== 'out_for_delivery').map(st => {
+        <div class="track-progress" aria-hidden="true"><span style="width:${progressPct}%"></span></div>
+        <div class="track-steps">${flow.map(st => `<span class="${STATUS_FLOW.indexOf(st) <= idx ? 'done' : ''} ${st === o.status ? 'current' : ''}">${STATUS_LABEL[state.lang][st]}</span>`).join('')}</div>
+        <div class="timeline">${flow.map(st => {
           const done = STATUS_FLOW.indexOf(st) <= idx;
           const hist = o.history.find(h => h.status === st);
           return `<div class="ev ${done ? 'done' : ''}"><b>${STATUS_LABEL[state.lang][st]}</b>
             ${hist ? `<span class="small muted">— ${fmtDate(hist.created_at)}${hist.note ? ' · ' + esc(hist.note) : ''}</span>` : ''}</div>`;
         }).join('')}</div>`}
         <h4 class="mt">${t('order_details')}</h4>${orderItemsHtml(o)}${orderTotalsHtml(o)}
-        <div class="flex mt"><button class="btn ghost sm" id="trk-invoice">🧾 ${t('invoice')}</button>
+        <div class="flex mt"><button class="btn ghost sm" id="trk-refresh">↻ ${state.lang === 'ar' ? 'تحديث الحالة' : 'Refresh status'}</button>
+        <span class="small muted" id="trk-updated">${state.lang === 'ar' ? 'آخر تحديث' : 'Updated'}: ${new Date().toLocaleTimeString(state.lang === 'ar' ? 'ar-EG' : 'en-GB')}</span>
+        <button class="btn ghost sm" id="trk-invoice">🧾 ${t('invoice')}</button>
         ${state.user && o.user_id === state.user.id ? `<button class="btn sm" id="trk-reorder">🔁 ${t('reorder')}</button>` : ''}</div>
       </div>`;
       $('#trk-invoice').onclick = () => showInvoice(o);
+      $('#trk-refresh').onclick = () => load(code, phone);
+      clearInterval(viewTrack.timer);
+      if (!['delivered', 'cancelled'].includes(o.status)) {
+        viewTrack.timer = setInterval(() => {
+          if (!location.hash.startsWith('#/track') || document.hidden) { clearInterval(viewTrack.timer); return; }
+          load(code, phone);
+        }, 20000);
+      }
       const ro = $('#trk-reorder');
       if (ro) ro.onclick = async () => {
         const { items } = await api('/api/orders/' + o.id + '/reorder', { method: 'POST', body: {} });
         await hydrateCartItems(items);
-        toast(t('added') + ' ✓', 'success'); openCartDrawer();
+        toast(t('added'), 'success'); openCartDrawer();
       };
     } catch (e) { box.innerHTML = `<div class="card center" style="color:var(--danger);font-weight:700">${esc(friendlyError(e))}</div>`; }
   };
@@ -1221,7 +1426,7 @@ async function viewAccount(app, params) {
     $$('[data-invoice]', body).forEach(b => b.onclick = () => showInvoice(orders.find(o => o.id === b.dataset.invoice)));
     $$('[data-reorder]', body).forEach(b => b.onclick = async () => {
       const { items } = await api('/api/orders/' + b.dataset.reorder + '/reorder', { method: 'POST', body: {} });
-      await hydrateCartItems(items); toast(t('added') + ' ✓', 'success'); openCartDrawer();
+      await hydrateCartItems(items); toast(t('added'), 'success'); openCartDrawer();
     });
     $$('[data-review]', body).forEach(b => b.onclick = () => {
       const [orderId, productId, productName] = b.dataset.review.split('|');
@@ -1481,6 +1686,7 @@ function startAdminLive() {
 const ADMIN_SECTIONS = [
   ['dashboard', '📊', 'dashboard', 'dashboard.view'],
   ['orders', '📦', 'orders', null],
+  ['kitchen', '👨‍🍳', 'kitchen', null],
   ['products', '🍽️', 'products', 'products.view'],
   ['categories', '🗂️', 'categories', 'products.view'],
   ['coupons', '🎟️', 'coupons', 'coupons.manage'],
@@ -1504,10 +1710,11 @@ async function viewAdmin(app, section, params) {
     return;
   }
   const visible = ADMIN_SECTIONS.filter(([key, , , perm]) =>
-    key === 'orders' ? (can('orders.view') || can('kitchen.view') || can('delivery.view')) : can(perm));
+    key === 'orders' ? (can('orders.view') || can('kitchen.view') || can('delivery.view'))
+    : key === 'kitchen' ? (can('kitchen.view') || can('orders.view')) : can(perm));
   if (!visible.some(([k]) => k === section)) section = visible[0]?.[0] || 'orders';
   const GROUPS = [
-    [state.lang === 'ar' ? 'نظرة عامة' : 'Overview', ['dashboard', 'orders']],
+    [state.lang === 'ar' ? 'نظرة عامة' : 'Overview', ['dashboard', 'orders', 'kitchen']],
     [state.lang === 'ar' ? 'المنيو والعروض' : 'Menu & offers', ['products', 'categories', 'coupons']],
     [state.lang === 'ar' ? 'الناس' : 'People', ['customers', 'staff', 'roles']],
     [state.lang === 'ar' ? 'التشغيل' : 'Operations', ['branches', 'payments', 'reviews']],
@@ -1534,6 +1741,7 @@ async function viewAdmin(app, section, params) {
             aria-label="${state.lang === 'ar' ? 'بحث عام في الإدارة' : 'Global admin search'}">
           <div class="admin-search-results" id="admin-global-results" hidden></div>
         </div>
+        <div class="small admin-shortcut-hint">${state.lang === 'ar' ? 'اختصارات: / بحث · O طلبات · K مطبخ · ? مساعدة' : 'Shortcuts: / search · O orders · K kitchen · ? help'}</div>
         <button class="btn ghost sm admin-sound" id="admin-sound" aria-pressed="${adminSoundOn()}">
           ${adminSoundOn() ? '🔔' : '🔕'} ${state.lang === 'ar' ? 'تنبيه الطلبات' : 'Order alerts'}</button>
       </div>
@@ -1541,16 +1749,123 @@ async function viewAdmin(app, section, params) {
     <section id="admin-body"><div class="spinner"></div></section>
   </div>`;
   const body = $('#admin-body');
-  const views = { dashboard: adminDashboard, orders: adminOrders, products: adminProducts, categories: adminCategories,
+  const views = { dashboard: adminDashboard, orders: adminOrders, kitchen: adminKitchen, products: adminProducts, categories: adminCategories,
     coupons: adminCoupons, customers: adminCustomers, staff: adminStaff, roles: adminRoles, branches: adminBranches,
     payments: adminPayments, reviews: adminReviews, reports: adminReports, notifications: adminNotifications,
     settings: adminSettings, audit: adminAudit };
   bindAdminTools(app);
+  bindAdminShortcuts();
   startAdminLive();
   setAdminBadge(state.adminLive.newCount || 0);
   await views[section](body, params);
   enhanceTables(body);
   observeReveals(body);
+}
+
+async function adminKitchen(body) {
+  body.innerHTML = adminHead('' + t('kitchen'),
+    `<button class="btn ghost sm" id="kitchen-refresh">↻ ${ar() ? 'تحديث' : 'Refresh'}</button>
+     <button class="btn ghost sm" id="kitchen-full">⛶ ${ar() ? 'ملء الشاشة' : 'Fullscreen'}</button>`) +
+    `<p class="muted small">${ar() ? 'الطلبات المؤكدة وقيد التحضير والجاهزة، الأقدم أولًا. الصفحة تتحدث لوحدها كل 15 ثانية.' : 'Confirmed, preparing and ready orders, oldest first. Refreshes every 15 seconds.'}</p>
+     <div id="kitchen-board"><div class="spinner"></div></div>`;
+  const canUpdate = can('kitchen.update') || can('orders.manage');
+  const load = async () => {
+    const board = $('#kitchen-board', body);
+    if (!board) return;
+    try {
+      const { orders } = await api('/api/admin/orders');
+      const active = orders.filter(o => ['confirmed', 'preparing', 'ready'].includes(o.status))
+        .sort((a, b) => a.created_at.localeCompare(b.created_at));
+      board.innerHTML = active.length ? `<div class="kitchen-grid">${active.map(o => `
+        <article class="kitchen-card st-border-${o.status}">
+          <div class="spread"><b class="kitchen-code">${esc(o.code)}</b>${statusPill(o.status)}</div>
+          <div class="kitchen-meta">${esc(o.customer_name)} · ${o.fulfillment === 'delivery' ? t('delivery') : t('pickup')} · <b>${elapsedLabel(o.created_at)}</b></div>
+          <ul class="kitchen-items">${o.items.map(i => `<li><b>${i.qty} ×</b> ${esc(ar() ? i.name_ar : (i.name_en || i.name_ar))}
+            ${i.options?.length ? `<small>${esc(i.options.map(x => ar() ? x.name_ar : (x.name_en || x.name_ar)).join('، '))}</small>` : ''}
+            ${i.removed ? `<small class="kitchen-warn">${ar() ? 'بدون' : 'Without'}: ${esc(i.removed)}</small>` : ''}
+            ${i.notes ? `<small class="kitchen-warn">📝 ${esc(i.notes)}</small>` : ''}</li>`).join('')}</ul>
+          ${o.notes ? `<div class="kitchen-note">📝 ${esc(o.notes)}</div>` : ''}
+          <div class="flex">
+            ${canUpdate && o.status === 'confirmed' ? `<button class="btn kitchen-action" data-kitchen-status="preparing" data-order-id="${o.id}">${ar() ? 'ابدأ التحضير' : 'Start preparing'}</button>` : ''}
+            ${canUpdate && o.status === 'preparing' ? `<button class="btn success kitchen-action" data-kitchen-status="ready" data-order-id="${o.id}">${ar() ? 'جاهز ✓' : 'Ready ✓'}</button>` : ''}
+            ${o.status === 'ready' ? `<span class="tag new" style="font-size:.95rem">${ar() ? 'جاهز للاستلام / التوصيل' : 'Ready for pickup / delivery'}</span>` : ''}
+            <button class="btn ghost" data-kitchen-label="${o.id}">🖨️ ${ar() ? 'ملصق' : 'Label'}</button>
+          </div>
+        </article>`).join('')}</div>`
+        : `<div class="empty"><div class="ic">👨‍🍳</div><h3>${ar() ? 'مفيش طلبات في المطبخ دلوقتي' : 'No orders in the kitchen right now'}</h3></div>`;
+      $$('[data-kitchen-status]', board).forEach(b => b.onclick = async () => {
+        busy(b);
+        try {
+          await api('/api/admin/orders/' + b.dataset.orderId, { method: 'PATCH', body: { status: b.dataset.kitchenStatus } });
+          toast(t('saved') + ' ✓', 'success'); pollAdminLive(); load();
+        } catch (e) { toast(friendlyError(e), 'error'); busy(b, false); }
+      });
+      $$('[data-kitchen-label]', board).forEach(b => b.onclick = () => {
+        const o = active.find(x => x.id === b.dataset.kitchenLabel);
+        if (o) showKitchenLabel(o);
+      });
+    } catch (e) {
+      board.innerHTML = `<div class="empty error-box"><div class="ic">⚠️</div><h3>${esc(friendlyError(e))}</h3></div>`;
+    }
+  };
+  state.adminReload = load;
+  $('#kitchen-refresh', body).onclick = load;
+  $('#kitchen-full', body).onclick = () => {
+    const el = $('#admin-body');
+    if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+    else el?.requestFullscreen?.().catch(() => toast(ar() ? 'ملء الشاشة غير متاح هنا' : 'Fullscreen unavailable here', 'error'));
+  };
+  clearInterval(adminKitchen.timer);
+  adminKitchen.timer = setInterval(() => {
+    if (!location.hash.startsWith('#/admin/kitchen')) { clearInterval(adminKitchen.timer); return; }
+    if (!document.hidden) load();
+  }, 15000);
+  load();
+}
+function showKitchenLabel(o) {
+  const box = openModal(`<div class="kitchen-label print-area">
+      <div class="spread"><b style="font-size:1.5rem">${esc(o.code)}</b><span>${fmtDate(o.created_at)}</span></div>
+      <div>${esc(o.customer_name)} · ${esc(o.phone)} · ${o.fulfillment === 'delivery' ? t('delivery') : t('pickup')}</div>
+      ${o.address ? `<div class="small">${esc(o.address)}</div>` : ''}
+      <hr>
+      ${o.items.map(i => `<div class="label-item"><b>${i.qty} × ${esc(ar() ? i.name_ar : (i.name_en || i.name_ar))}</b>
+        ${i.options?.length ? `<div class="small">${esc(i.options.map(x => ar() ? x.name_ar : (x.name_en || x.name_ar)).join('، '))}</div>` : ''}
+        ${i.removed ? `<div class="small"><b>${ar() ? 'بدون' : 'Without'}: ${esc(i.removed)}</b></div>` : ''}
+        ${i.notes ? `<div class="small">📝 ${esc(i.notes)}</div>` : ''}</div>`).join('')}
+      ${o.notes ? `<hr><div><b>📝 ${esc(o.notes)}</b></div>` : ''}
+      <hr><div class="spread"><span>${t('grand_total')}</span><b>${money(o.total)}</b></div>
+    </div>
+    <div class="flex mt" style="justify-content:flex-end">
+      <button class="btn ghost" data-close>${t('cancel')}</button>
+      <button class="btn" onclick="window.print()">🖨️ ${t('print')}</button></div>`, true);
+  $$('[data-close]', box).forEach(el => el.onclick = closeModal);
+}
+function bindAdminShortcuts() {
+  if (state.shortcutsBound) return;
+  state.shortcutsBound = true;
+  document.addEventListener('keydown', e => {
+    if (!location.hash.startsWith('#/admin') || e.metaKey || e.ctrlKey || e.altKey) return;
+    const tag = (e.target.tagName || '').toLowerCase();
+    if (['input', 'textarea', 'select'].includes(tag) || e.target.isContentEditable) return;
+    const key = e.key.toLowerCase();
+    const go = section => { location.hash = '#/admin/' + section; };
+    if (key === '/') { e.preventDefault(); $('#admin-global-q')?.focus(); }
+    else if (key === 'd') go('dashboard');
+    else if (key === 'o') go('orders');
+    else if (key === 'k') go('kitchen');
+    else if (key === 'p') go('products');
+    else if (key === 'c') go('customers');
+    else if (key === 'r') go('reports');
+    else if (key === 's') go('settings');
+    else if (key === '?') {
+      const rows = [['/', ar() ? 'بحث عام' : 'Global search'], ['D', t('dashboard')], ['O', t('orders')],
+        ['K', t('kitchen')], ['P', t('products')], ['C', t('customers')], ['R', t('reports')], ['S', t('settings')]];
+      const box = openModal(`<h3>⌨️ ${ar() ? 'اختصارات لوحة الإدارة' : 'Admin shortcuts'}</h3>
+        <div class="shortcut-list">${rows.map(([k, label]) => `<div><kbd>${k}</kbd><span>${esc(label)}</span></div>`).join('')}</div>
+        <div class="flex mt" style="justify-content:flex-end"><button class="btn" data-close>${t('cancel')}</button></div>`);
+      $$('[data-close]', box).forEach(el => el.onclick = closeModal);
+    }
+  });
 }
 function bindAdminTools(app) {
   const soundBtn = $('#admin-sound', app);
@@ -1609,7 +1924,7 @@ async function adminDashboard(body) {
     return `<span class="delta ${pct >= 0 ? 'up' : 'down'}">${pct >= 0 ? '▲' : '▼'} ${Math.abs(pct)}% ${state.lang === 'ar' ? 'عن أمس' : 'vs yesterday'}</span>`;
   };
   const stat = (ic, label, value, sub = '') => `<div class="card stat tone-${(statIdx++ % 4) + 1}"><div class="ic">${ic}</div><div class="stat-text"><b>${value}</b><span class="muted">${label}</span>${sub}</div></div>`;
-  body.innerHTML = adminHead('📊 ' + t('dashboard')) + `
+  body.innerHTML = adminHead('' + t('dashboard')) + `
     <div class="grid grid-4">
       ${stat('💰', t('sales') + ' — ' + t('today'), money(d.today_sales), delta(d.today_sales, d.yesterday_sales || 0))}
       ${stat('📦', t('orders') + ' — ' + t('today'), d.today_orders, delta(d.today_orders, d.yesterday_orders || 0))}
@@ -1627,9 +1942,8 @@ async function adminDashboard(body) {
       ${d.low_stock.map(p => `<p>📦 ${t('low_stock')}: <b>${esc(state.lang === 'ar' ? p.name_ar : p.name_en)}</b> (${p.stock})</p>`).join('')}
     </div>` : ''}
     <div class="grid grid-2 mt">
-      <div class="card"><h3>📈 ${t('sales')} — ${state.lang === 'ar' ? 'آخر 14 يوم' : 'last 14 days'}</h3>
-        <div class="chart">${d.series.map(x => `<div class="bar" style="height:${Math.max(3, x.sales / max * 100)}%" title="${x.date}: ${money(x.sales)} (${x.orders})"></div>`).join('')}</div>
-        <div class="chart-labels">${d.series.map(x => `<span>${x.date.slice(8)}</span>`).join('')}</div></div>
+      <div class="card"><h3>${t('sales')} — ${state.lang === 'ar' ? 'آخر 14 يوم' : 'last 14 days'}</h3>
+        ${lineChartSvg(d.series)}</div>
       <div class="card"><h3>🔥 ${t('top_products')}</h3>
         ${d.top_products.length ? `<div class="tbl-wrap"><table class="tbl"><tr><th>${t('products')}</th><th>${t('qty')}</th><th>${t('sales')}</th></tr>
         ${d.top_products.map(p => `<tr><td>${esc(state.lang === 'ar' ? p.name_ar : p.name_en)}</td><td>${p.qty}</td><td>${money(p.revenue)}</td></tr>`).join('')}</table></div>`
@@ -1675,19 +1989,25 @@ async function adminDashboard(body) {
 }
 async function adminOrders(body, params = {}) {
   let status = params.status || '', q = params.q || '', from = '', to = '';
-  body.innerHTML = adminHead('📦 ' + t('orders'),
+  let viewMode = localStorage.getItem('adminOrdersView') === 'kanban' ? 'kanban' : 'list';
+  body.innerHTML = adminHead('' + t('orders'),
     can('reports.export') ? `<a class="btn ghost sm" href="/api/admin/export/orders">⬇️ CSV</a>` : '') + `
     <div class="toolbar">
       <input class="input grow" id="o-q" value="${esc(q)}" placeholder="🔎 ${state.lang === 'ar' ? 'رقم الطلب أو اسم العميل أو الهاتف' : 'Order code, customer or phone'}">
       <select class="input" id="o-status" style="width:auto"><option value="">${t('status')}: ${t('all')}</option>
         ${Object.keys(STATUS_LABEL.ar).map(st => `<option value="${st}" ${st === status ? 'selected' : ''}>${STATUS_LABEL[state.lang][st]}</option>`).join('')}</select>
       <input class="input" type="date" id="o-from" style="width:auto"><input class="input" type="date" id="o-to" style="width:auto">
+      <span class="view-toggle" role="group" aria-label="${state.lang === 'ar' ? 'طريقة العرض' : 'View mode'}">
+        <button type="button" class="chip ${viewMode === 'list' ? 'active' : ''}" id="o-view-list">☰ ${state.lang === 'ar' ? 'قائمة' : 'List'}</button>
+        <button type="button" class="chip ${viewMode === 'kanban' ? 'active' : ''}" id="o-view-kanban">▦ Kanban</button>
+      </span>
     </div><div id="o-list"><div class="spinner"></div></div>`;
   let staffList = [];
   if (can('staff.view')) { try { staffList = (await api('/api/admin/staff')).staff; } catch {} }
   const load = async () => {
     const qs = new URLSearchParams({ status, q, from, to });
     const { orders } = await api('/api/admin/orders?' + qs);
+    if (viewMode === 'kanban') { renderKanban(orders); return; }
     $('#o-list').innerHTML = orders.length ? `<div class="card tbl-wrap"><table class="tbl">
       <tr><th>${t('order_code')}</th><th>${t('name')}</th><th>${t('branch')}</th><th>${t('status')}</th><th>${t('payment')}</th><th>${t('total')}</th><th>${state.lang === 'ar' ? 'الوقت' : 'Time'}</th><th></th></tr>
       ${orders.map(o => `<tr><td><b>${esc(o.code)}</b><div class="small muted">${o.channel === 'whatsapp' ? '💬 WhatsApp' : '🌐 Web'}</div></td>
@@ -1713,12 +2033,81 @@ async function adminOrders(body, params = {}) {
     });
     enhanceTables(body);
   };
+
+  const moveOrder = async (order, nextStatus) => {
+    if (!nextStatus || nextStatus === order.status) return;
+    try {
+      await api('/api/admin/orders/' + order.id, { method: 'PATCH', body: { status: nextStatus } });
+      toast(t('saved') + ' ✓', 'success'); pollAdminLive(); load();
+    } catch (e) { toast(friendlyError(e), 'error'); load(); }
+  };
+  const renderKanban = orders => {
+    const cols = ['new', 'reviewing', 'confirmed', 'preparing', 'ready', 'out_for_delivery', 'delivered'];
+    const canMove = can('orders.manage') || can('kitchen.update') || can('delivery.update');
+    $('#o-list').innerHTML = `<div class="kanban" aria-label="Kanban">
+      ${cols.map(st => {
+        const colOrders = orders.filter(o => o.status === st);
+        return `<section class="kanban-col" data-kanban-col="${st}">
+          <header>${statusPill(st)}<span class="kanban-count">${colOrders.length}</span></header>
+          <div class="kanban-cards">
+          ${colOrders.map(o => {
+            const idx = STATUS_FLOW.indexOf(o.status);
+            const prev = idx > 0 ? STATUS_FLOW[idx - 1] : '';
+            const next = idx >= 0 && idx < STATUS_FLOW.length - 1 ? STATUS_FLOW[idx + 1] : '';
+            return `<article class="kanban-card" draggable="${canMove && o.status !== 'delivered'}" data-kanban-card="${o.id}">
+              <div class="spread"><b>${esc(o.code)}</b><b class="price" style="font-size:1rem">${money(o.total)}</b></div>
+              <div class="small">${esc(o.customer_name)} · ${esc(o.phone || '')}</div>
+              <div class="small muted">${o.items.reduce((a, i) => a + i.qty, 0)} ${state.lang === 'ar' ? 'منتج' : 'items'} · ${o.fulfillment === 'delivery' ? t('delivery') : t('pickup')} · ${elapsedLabel(o.created_at)}</div>
+              <div class="small muted">${esc(o.items.slice(0, 3).map(i => (state.lang === 'ar' ? i.name_ar : (i.name_en || i.name_ar)) + ' × ' + i.qty).join('، '))}${o.items.length > 3 ? '…' : ''}</div>
+              <div class="kanban-actions">
+                ${canMove && prev ? `<button class="btn ghost sm" data-kanban-move="${o.id}|${prev}" aria-label="←">←</button>` : ''}
+                <button class="btn ghost sm" data-order="${o.id}">${state.lang === 'ar' ? 'التفاصيل' : 'Details'}</button>
+                ${canMove && next ? `<button class="btn sm" data-kanban-move="${o.id}|${next}">${STATUS_LABEL[state.lang][next]} →</button>` : ''}
+              </div></article>`;
+          }).join('') || `<div class="kanban-empty">${state.lang === 'ar' ? 'لا طلبات هنا' : 'No orders here'}</div>`}
+          </div></section>`;
+      }).join('')}
+    </div>
+    <p class="small muted">${state.lang === 'ar' ? 'اسحب البطاقة لعمود تاني على الكمبيوتر، أو استخدم أزرار النقل على الموبايل. الإلغاء من التفاصيل عشان لازم سبب.' : 'Drag cards between columns on desktop, or use the move buttons on mobile. Cancel from details so a reason is recorded.'}</p>`;
+    $$('[data-order]', body).forEach(b => b.onclick = () => orderDetailModal(orders.find(o => o.id === b.dataset.order), staffList, load));
+    $$('[data-kanban-move]', body).forEach(b => b.onclick = () => {
+      const [id, next] = b.dataset.kanbanMove.split('|');
+      moveOrder(orders.find(o => o.id === id), next);
+    });
+    $$('[data-kanban-card]', body).forEach(card => {
+      card.ondragstart = e => {
+        e.dataTransfer.setData('text/plain', card.dataset.kanbanCard);
+        e.dataTransfer.effectAllowed = 'move';
+        card.classList.add('dragging');
+      };
+      card.ondragend = () => card.classList.remove('dragging');
+    });
+    $$('[data-kanban-col]', body).forEach(col => {
+      col.ondragover = e => { e.preventDefault(); col.classList.add('drop-target'); };
+      col.ondragleave = () => col.classList.remove('drop-target');
+      col.ondrop = e => {
+        e.preventDefault(); col.classList.remove('drop-target');
+        const id = e.dataTransfer.getData('text/plain');
+        const order = orders.find(o => o.id === id);
+        if (order) moveOrder(order, col.dataset.kanbanCol);
+      };
+    });
+  };
   state.adminReload = load;
   let timer;
   $('#o-q').oninput = e => { q = e.target.value; clearTimeout(timer); timer = setTimeout(load, 350); };
   $('#o-status').onchange = e => { status = e.target.value; load(); };
   $('#o-from').onchange = e => { from = e.target.value; load(); };
   $('#o-to').onchange = e => { to = e.target.value; load(); };
+  const setView = mode => {
+    viewMode = mode;
+    localStorage.setItem('adminOrdersView', mode);
+    $('#o-view-list').classList.toggle('active', mode === 'list');
+    $('#o-view-kanban').classList.toggle('active', mode === 'kanban');
+    load();
+  };
+  $('#o-view-list').onclick = () => setView('list');
+  $('#o-view-kanban').onclick = () => setView('kanban');
   load();
 }
 function orderDetailModal(o, staffList, reload) {
@@ -1758,10 +2147,12 @@ function orderDetailModal(o, staffList, reload) {
     ${canManage ? `<div class="field"><label>${state.lang === 'ar' ? 'ملاحظات داخلية' : 'Internal notes'}</label>
       <textarea class="input" id="od-internal">${esc(o.internal_notes || '')}</textarea></div>` : ''}
     <div class="flex" style="justify-content:flex-end">
+      <button class="btn ghost" id="od-label">🖨️ ${state.lang === 'ar' ? 'ملصق مطبخ' : 'Kitchen label'}</button>
       <button class="btn ghost" id="od-invoice">🧾 ${t('invoice')}</button>
       <button class="btn ghost" data-close>${t('cancel')}</button>
       <button class="btn" id="od-save">${t('save')}</button></div>`
-    : `<div class="flex mt" style="justify-content:flex-end"><button class="btn ghost" id="od-invoice">🧾 ${t('invoice')}</button>
+    : `<div class="flex mt" style="justify-content:flex-end"><button class="btn ghost" id="od-label">🖨️ ${state.lang === 'ar' ? 'ملصق مطبخ' : 'Kitchen label'}</button>
+       <button class="btn ghost" id="od-invoice">🧾 ${t('invoice')}</button>
        <button class="btn ghost" data-close>${t('cancel')}</button></div>`}
     <h4 class="mt">🕐 ${state.lang === 'ar' ? 'سجل الحالات' : 'Status history'}</h4>
     <div class="timeline">${o.history.map(h => `<div class="ev done"><b>${STATUS_LABEL[state.lang][h.status] || h.status}</b>
@@ -1771,6 +2162,8 @@ function orderDetailModal(o, staffList, reload) {
   const copyBtn = $('#od-copy-phone', box);
   if (copyBtn) copyBtn.onclick = () => copyText(o.phone, o.phone);
   $('#od-invoice', box).onclick = () => showInvoice(o);
+  const labelBtn = $('#od-label', box);
+  if (labelBtn) labelBtn.onclick = () => showKitchenLabel(o);
   const saveBtn = $('#od-save', box);
   if (saveBtn) saveBtn.onclick = async () => {
     busy(saveBtn);
@@ -2065,7 +2458,7 @@ async function adminBranches(body) {
 }
 
 async function adminCustomers(body, params = {}) {
-  body.innerHTML = adminHead('👥 ' + t('customers'),
+  body.innerHTML = adminHead('' + t('customers'),
     can('reports.export') ? `<a class="btn ghost sm" href="/api/admin/export/customers">⬇️ CSV</a>` : '') + `
     <div class="toolbar"><input class="input grow" id="cu-q" value="${esc(params.q || '')}" placeholder="🔎 ${t('search_admin')}" aria-label="${t('search_admin')}"></div>
     <div id="cu-list"><div class="spinner"></div></div>`;
@@ -2121,7 +2514,7 @@ async function adminStaff(body) {
     can('roles.manage') || can('staff.manage') ? api('/api/admin/roles').catch(() => null) : Promise.resolve(null),
   ]);
   const staff = staffData.staff;
-  body.innerHTML = adminHead('🧑‍💼 ' + t('staff'),
+  body.innerHTML = adminHead('' + t('staff'),
     can('staff.manage') ? `<button class="btn sm" id="staff-add">➕ ${t('add')}</button>` : '') + `
     <div class="card tbl-wrap"><table class="tbl">
     <tr><th>${t('name')}</th><th>${t('roles')}</th><th>${state.lang === 'ar' ? 'آخر دخول' : 'Last login'}</th>
@@ -2188,7 +2581,7 @@ async function adminStaff(body) {
 }
 async function adminRoles(body) {
   const { roles, permissions } = await api('/api/admin/roles');
-  body.innerHTML = adminHead('🔐 ' + t('roles'), `<button class="btn sm" id="role-add">➕ ${t('add')}</button>`) + `
+  body.innerHTML = adminHead('' + t('roles'), `<button class="btn sm" id="role-add">➕ ${t('add')}</button>`) + `
     <div class="grid grid-3">${roles.map(r => `<div class="card">
       <div class="spread"><h3 style="margin:0">${esc(state.lang === 'ar' ? r.name_ar : r.name_en)}</h3>
       ${r.is_system ? '<span class="tag best">System</span>' : ''}</div>
@@ -2235,7 +2628,7 @@ async function adminRoles(body) {
 }
 async function adminPayments(body) {
   const { payments } = await api('/api/admin/payments');
-  body.innerHTML = adminHead('💳 ' + t('payments')) + `
+  body.innerHTML = adminHead('' + t('payments')) + `
     <div id="pay-methods" class="mb"></div>
     <div class="card tbl-wrap"><table class="tbl">
     <tr><th>${t('order_code')}</th><th>${t('name')}</th><th>${t('payment')}</th><th>${t('total')}</th><th>${t('status')}</th><th>${t('proof')}</th><th>${state.lang === 'ar' ? 'الوقت' : 'Time'}</th></tr>
@@ -2276,7 +2669,7 @@ async function adminPayments(body) {
 }
 async function adminReviews(body) {
   let status = '';
-  body.innerHTML = adminHead('⭐ ' + t('reviews_admin')) + `
+  body.innerHTML = adminHead('' + t('reviews_admin')) + `
     <div class="tabs">${[['', t('all')], ['pending', state.lang === 'ar' ? 'بانتظار المراجعة' : 'Pending'],
       ['approved', state.lang === 'ar' ? 'منشورة' : 'Approved'], ['hidden', state.lang === 'ar' ? 'مخفية' : 'Hidden']]
       .map(([k, label]) => `<button class="chip ${k === status ? 'active' : ''}" data-rv-status="${k}">${label}</button>`).join('')}</div>
@@ -2309,7 +2702,7 @@ async function adminReviews(body) {
 async function adminReports(body) {
   const today = new Date().toISOString().slice(0, 10);
   const monthAgo = new Date(Date.now() - 29 * 86400e3).toISOString().slice(0, 10);
-  body.innerHTML = adminHead('📈 ' + t('reports'),
+  body.innerHTML = adminHead('' + t('reports'),
     can('reports.export') ? `<a class="btn ghost sm" href="/api/admin/export/orders">⬇️ ${t('orders')} CSV</a>
       <a class="btn ghost sm" href="/api/admin/export/products">⬇️ ${t('products')} CSV</a>
       <a class="btn ghost sm" href="/api/admin/export/customers">⬇️ ${t('customers')} CSV</a>
@@ -2335,9 +2728,14 @@ async function adminReports(body) {
         ${stat('🏭', state.lang === 'ar' ? 'التكلفة' : 'Cost', money(d.summary.cost))}
         ${stat('📈', state.lang === 'ar' ? 'الربح التقديري' : 'Estimated profit', money(d.summary.profit))}
       </div>
-      <div class="card mt"><h3>📊 ${t('sales')}</h3>
-        <div class="chart">${d.by_day.map(x => `<div class="bar" style="height:${Math.max(3, x.sales / max * 100)}%" title="${x.date}: ${money(x.sales)}"></div>`).join('')}</div>
-        <div class="chart-labels">${d.by_day.map(x => `<span>${x.date.slice(5)}</span>`).join('')}</div></div>
+      <div class="card mt"><h3>${t('sales')} — ${state.lang === 'ar' ? 'يوم بيوم' : 'by day'}</h3>
+        ${lineChartSvg(d.by_day)}</div>
+      <div class="grid grid-2 mt">
+        <div class="card"><h3>${t('top_products')}</h3>
+          ${hBarSvg(d.top_products.slice(0, 8).map(p => ({ label: state.lang === 'ar' ? p.name_ar : (p.name_en || p.name_ar), value: p.revenue, display: money(p.revenue) + ' · ' + p.qty })))}</div>
+        <div class="card"><h3>${t('payment')}</h3>
+          ${donutSvg(d.by_payment.map(p => ({ label: p.key, value: p.total, display: money(p.total) })))}</div>
+      </div>
       <div class="grid grid-2 mt">
         ${table('🔥 ' + t('top_products'), [t('products'), t('qty'), t('sales')],
           d.top_products.map(p => `<tr><td>${esc(state.lang === 'ar' ? p.name_ar : p.name_en)}</td><td>${p.qty}</td><td>${money(p.revenue)}</td></tr>`))}
@@ -2358,7 +2756,7 @@ async function adminReports(body) {
 }
 async function adminNotifications(body) {
   const { notifications } = await api('/api/admin/notifications');
-  body.innerHTML = adminHead('🔔 ' + t('notifications'),
+  body.innerHTML = adminHead('' + t('notifications'),
     `<button class="btn ghost sm" id="an-read">${t('mark_read')}</button>`) +
     (notifications.length ? notifications.map(n => `<div class="card mb" style="${n.is_read ? 'opacity:.65' : ''}">
       <b>${esc(n.title_ar)}</b><div class="muted">${esc(n.body_ar)}</div>
@@ -2368,7 +2766,7 @@ async function adminNotifications(body) {
 }
 async function adminAudit(body) {
   const { logs } = await api('/api/admin/audit');
-  body.innerHTML = adminHead('🧾 ' + t('audit')) + `<div class="card tbl-wrap"><table class="tbl">
+  body.innerHTML = adminHead('' + t('audit')) + `<div class="card tbl-wrap"><table class="tbl">
     <tr><th>${state.lang === 'ar' ? 'الوقت' : 'Time'}</th><th>${state.lang === 'ar' ? 'المستخدم' : 'User'}</th>
     <th>${state.lang === 'ar' ? 'الإجراء' : 'Action'}</th><th>${state.lang === 'ar' ? 'التفاصيل' : 'Details'}</th><th>IP</th></tr>
     ${logs.map(l => `<tr><td class="small">${fmtDate(l.created_at)}</td><td>${esc(l.user_name || '—')}</td>
@@ -2384,7 +2782,7 @@ async function adminSettings(body) {
       : `<input class="input" type="${type}" name="${name}" value="${esc(s[name] ?? '')}" ${type === 'number' ? 'step="any"' : ''}>`}</div>`;
   const C = (name, label) => `<div class="field"><label>${label}</label>
     <label class="check"><input type="checkbox" name="${name}" ${s[name] ? 'checked' : ''}> ${state.lang === 'ar' ? 'مفعّل' : 'Enabled'}</label></div>`;
-  body.innerHTML = adminHead('⚙️ ' + t('settings')) + `
+  body.innerHTML = adminHead('' + t('settings')) + `
     <div class="card mb"><h3>🔌 ${state.lang === 'ar' ? 'حالة الربط الخارجي' : 'External integrations'}</h3>
       <div class="flex">
         <span class="chip">${caps.smtp ? '✅' : '⛔'} SMTP ${state.lang === 'ar' ? 'البريد' : 'Email'}</span>
@@ -2396,7 +2794,16 @@ async function adminSettings(body) {
         : 'These activate only when their real keys are set in server environment variables (see README). The system never claims an email was sent or a payment succeeded without a real provider.'}</p>
     </div>
     <form id="settings-form">
-      <div class="card mb"><h3>🏪 ${state.lang === 'ar' ? 'هوية المطعم' : 'Restaurant identity'}</h3><div class="form-grid">
+      <div class="card mb settings-preview-card"><h3>${state.lang === 'ar' ? 'معاينة مباشرة' : 'Live preview'}</h3>
+        <div class="settings-preview" id="settings-preview">
+          <div class="sp-logo" id="sp-logo">${s.logo ? `<img src="${esc(s.logo)}" alt="">` : '<span>🍽️</span>'}</div>
+          <div class="sp-text"><b id="sp-name">${esc(s.restaurant_name_ar || '')}</b>
+          <small id="sp-tagline">${esc(s.tagline_ar || '')}</small></div>
+          <span class="btn sm" id="sp-btn" style="pointer-events:none">${t('order_now')}</span>
+        </div>
+        <p class="small muted">${state.lang === 'ar' ? 'الاسم والشعار والألوان بتتحدث هنا وانت بتعدل، قبل ما تحفظ.' : 'Name, tagline and colors update here as you edit, before saving.'}</p>
+      </div>
+      <div class="card mb"><h3>${state.lang === 'ar' ? 'هوية المطعم' : 'Restaurant identity'}</h3><div class="form-grid">
         ${F('restaurant_name_ar', 'اسم المطعم بالعربية')}${F('restaurant_name_en', 'Restaurant name (EN)')}
         ${F('tagline_ar', 'الشعار التسويقي بالعربية')}${F('tagline_en', 'Tagline (EN)')}
         ${F('about_ar', 'نبذة بالعربية', 'textarea', true)}${F('about_en', 'About (EN)', 'textarea', true)}
@@ -2444,11 +2851,26 @@ async function adminSettings(body) {
       <p class="small muted">${state.lang === 'ar'
         ? 'النسخة ملف JSON يشمل كل البيانات والصور، والاستعادة تُطبق فورًا. نزّل نسخة حديثة قبل أي استعادة.'
         : 'Backup is a JSON file with all data and images; restore applies immediately. Download a fresh backup first.'}</p></div>` : ''}`;
+  const paintPreview = () => {
+    const form = $('#settings-form', body); if (!form) return;
+    const get = n => form.elements[n]?.value || '';
+    $('#sp-name', body).textContent = get(state.lang === 'ar' ? 'restaurant_name_ar' : 'restaurant_name_en') || get('restaurant_name_ar');
+    $('#sp-tagline', body).textContent = get(state.lang === 'ar' ? 'tagline_ar' : 'tagline_en') || get('tagline_ar');
+    const preview = $('#settings-preview', body);
+    preview.style.setProperty('--sp-primary', get('color_primary') || '#e4572e');
+    preview.style.setProperty('--sp-accent', get('color_accent') || '#f2a03d');
+    preview.style.setProperty('--sp-dark', get('color_dark') || '#171210');
+    const logo = get('logo');
+    $('#sp-logo', body).innerHTML = logo ? `<img src="${esc(logo)}" alt="">` : '<span>🍽️</span>';
+  };
+  $('#settings-form', body).addEventListener('input', paintPreview);
+  paintPreview();
   $$('.set-upload', body).forEach(input => input.onchange = async e => {
     const file = e.target.files[0]; if (!file) return;
     try { const data = await fileToDataUrl(file);
       const r = await api('/api/upload', { method: 'POST', body: { data } });
-      $(`input[name="${input.dataset.target}"]`, body).value = r.url; toast('🖼️ ✓', 'success');
+      const target = $(`input[name="${input.dataset.target}"]`, body);
+      target.value = r.url; target.dispatchEvent(new Event('input', { bubbles: true })); toast('✓', 'success');
     } catch (err) { toast(friendlyError(err), 'error'); }
   });
   $('#settings-form').onsubmit = async e => {

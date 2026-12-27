@@ -206,6 +206,23 @@ try {
   r = await guest('POST', '/api/auth/reset', { token: r.data.dev_reset_token, password: 'new-cust-pass-1' });
   check('تعيين كلمة مرور جديدة', r.status === 200);
 
+  /* رفع إثبات خاص + نسخ احتياطي واستعادة (الصور داخل قاعدة البيانات) */
+  const png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8AAwMCAO+ip1sAAAAASUVORK5CYII=';
+  r = await guest('POST', '/api/upload', { data: png, private: true });
+  check('رفع إثبات دفع خاص داخل قاعدة البيانات', r.status === 200 && !!r.data.file);
+  const proofFile = r.data.file;
+  r = await admin('GET', '/api/admin/proof/' + proofFile);
+  check('الإدارة ترى إثبات الدفع الخاص', r.status === 200);
+  r = await guest('GET', '/api/admin/proof/' + proofFile);
+  check('الزائر لا يرى إثبات الدفع الخاص', r.status === 401 || r.status === 403);
+  r = await admin('GET', '/api/admin/backup');
+  check('تنزيل نسخة احتياطية JSON كاملة', r.status === 200 && r.data.app === 'restaurant-platform' && r.data.tables.orders.length >= 2);
+  const backupB64 = Buffer.from(JSON.stringify(r.data)).toString('base64');
+  r = await admin('POST', '/api/admin/restore', { data: backupB64 });
+  check('استعادة النسخة الاحتياطية فورًا', r.status === 200);
+  r = await admin('GET', '/api/bootstrap');
+  check('النظام سليم بعد الاستعادة', r.data.needs_setup === false && r.data.categories.length > 0);
+
   /* صفحات ثابتة وSEO */
   const home = await (await fetch(base + '/')).text();
   check('الواجهة تُخدَّم من الخادم', home.includes('id="app"'));

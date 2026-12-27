@@ -1,8 +1,10 @@
 FROM node:24-alpine
 WORKDIR /app
-COPY package.json server.js ./
+COPY package.json ./
+RUN npm install --omit=dev --no-audit --no-fund
+COPY server.js ./
 COPY public ./public
-ENV NODE_ENV=production PORT=3000 DATA_DIR=/data
-# Attach a persistent volume at /data on your host (Railway Volumes / docker -v).
+ENV NODE_ENV=production PORT=3000
+# Set TURSO_DATABASE_URL + TURSO_AUTH_TOKEN for the production database.
 EXPOSE 3000
 CMD ["node", "server.js"]

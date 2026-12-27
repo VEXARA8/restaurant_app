@@ -2081,10 +2081,10 @@ async function adminSettings(body) {
     ${can('backup.manage') ? `<div class="card mt"><h3>🗄️ ${t('backup')}</h3>
       <div class="flex"><a class="btn ghost" href="/api/admin/backup">⬇️ ${state.lang === 'ar' ? 'تنزيل نسخة احتياطية' : 'Download backup'}</a>
       <label class="btn ghost" style="cursor:pointer">⬆️ ${state.lang === 'ar' ? 'استعادة نسخة' : 'Restore backup'}
-        <input type="file" id="restore-file" accept=".db" hidden></label></div>
+        <input type="file" id="restore-file" accept=".json" hidden></label></div>
       <p class="small muted">${state.lang === 'ar'
-        ? 'الاستعادة تُطبق عند إعادة تشغيل الخادم، وتُحفظ نسخة من القاعدة الحالية قبلها تلقائيًا.'
-        : 'Restore applies on server restart; the current database is backed up first automatically.'}</p></div>` : ''}`;
+        ? 'النسخة ملف JSON يشمل كل البيانات والصور، والاستعادة تُطبق فورًا. نزّل نسخة حديثة قبل أي استعادة.'
+        : 'Backup is a JSON file with all data and images; restore applies immediately. Download a fresh backup first.'}</p></div>` : ''}`;
   $$('.set-upload', body).forEach(input => input.onchange = async e => {
     const file = e.target.files[0]; if (!file) return;
     try { const data = await fileToDataUrl(file);

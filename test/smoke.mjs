@@ -147,24 +147,10 @@ try {
   check('المطبخ يبدأ التحضير', r.status === 200);
   r = await kitchen('PATCH', '/api/admin/orders/' + order.id, { status: 'ready' });
   check('المطبخ يعلن الجاهزية', r.status === 200);
-  check('رمز تسليم 4 أرقام يظهر للعميل عند إنشاء طلب التوصيل',
-    /^\d{4}$/.test(order.delivery_code || ''), JSON.stringify(order.delivery_code));
-  r = await guest('GET', `/api/orders/track?code=${order.code}&phone=01000000002`);
-  check('رمز التسليم يظهر في تتبع العميل', r.data.order.delivery_code === order.delivery_code);
-  r = await delivery('GET', '/api/admin/orders');
-  check('رمز التسليم لا يظهر لموظف التوصيل',
-    r.data.orders.length === 1 && !r.data.orders[0].delivery_code);
-  r = await kitchen('GET', '/api/admin/orders');
-  check('رمز التسليم لا يظهر للمطبخ', r.data.orders.every(o => !o.delivery_code));
   r = await delivery('PATCH', '/api/admin/orders/' + order.id, { status: 'out_for_delivery' });
   check('التوصيل يخرج بالطلب المسند إليه', r.status === 200);
   r = await delivery('PATCH', '/api/admin/orders/' + order.id, { status: 'delivered' });
-  check('التسليم بلا رمز مرفوض', r.status === 400);
-  const wrongCode = order.delivery_code === '0000' ? '1111' : '0000';
-  r = await delivery('PATCH', '/api/admin/orders/' + order.id, { status: 'delivered', delivery_code: wrongCode });
-  check('التسليم برمز خاطئ مرفوض', r.status === 400);
-  r = await delivery('PATCH', '/api/admin/orders/' + order.id, { status: 'delivered', delivery_code: order.delivery_code });
-  check('التوصيل يسلّم بالرمز والدفع النقدي يُسجَّل مدفوعًا', r.status === 200 && r.data.order.payment_status === 'paid');
+  check('التوصيل يسلّم والدفع النقدي يُسجَّل مدفوعًا', r.status === 200 && r.data.order.payment_status === 'paid');
   r = await customer('GET', '/api/auth/me');
   check('العميل كسب نقاط ولاء بعد التسليم', r.data.user.points > 0, 'points=' + r.data.user.points);
 
@@ -486,224 +472,6 @@ try {
     && appJs8.includes('data-menu-tag') && appJs8.includes('adminReservations') && appJs8.includes('adminCatering')
     && appJs8.includes('data-order-quick') && appJs8.includes('data-cu-segment'));
 
-  /* جولة المحفظة وبطاقات الهدايا */
-  r = await admin('POST', '/api/admin/products', {
-    category_id: catId, name_ar: 'طبق عمليات', name_en: 'Ops Dish', price: 100, stock: 1000, is_available: true, options: [] });
-  const opsDish = r.data.item || r.data.product || r.data;
-  const opsItems = [{ product_id: opsDish.id, qty: 2, option_ids: [], removed: '', notes: '' }];
-  const opsPayload = { ...orderPayload, items: opsItems };
-  r = await admin('POST', '/api/admin/wallet/adjust', { user_id: custRow.id, amount: 500, reason: 'رصيد افتتاحي للاختبار' });
-  check('شحن محفظة العميل من الإدارة بسبب', r.status === 200 && r.data.balance === 500, JSON.stringify(r.data));
-  r = await admin('POST', '/api/admin/wallet/adjust', { user_id: custRow.id, amount: 50 });
-  check('رفض تعديل المحفظة بلا سبب', r.status === 400);
-  r = await kitchen('POST', '/api/admin/wallet/adjust', { user_id: custRow.id, amount: 50, reason: 'محاولة' });
-  check('المطبخ ممنوع من تعديل المحافظ', r.status === 403);
-  r = await admin('POST', '/api/admin/wallet/adjust', { user_id: custRow.id, amount: -600, reason: 'خصم أكبر من الرصيد' });
-  check('لا رصيد محفظة سالب', r.status === 400);
-  r = await admin('POST', '/api/admin/wallet/adjust', { user_id: custRow.id, amount: -100, reason: 'خصم اختبار' });
-  check('خصم جزئي من المحفظة', r.status === 200 && r.data.balance === 400);
-  r = await customer('GET', '/api/account/wallet');
-  check('العميل يرى رصيده وسجل معاملاته', r.data.balance === 400 && r.data.transactions.length >= 2);
-  r = await customer('GET', '/api/account/notifications');
-  check('إشعار عميل عند حركة المحفظة', r.data.notifications.some(n => (n.link || '').includes('tab=wallet')));
-
-  r = await admin('POST', '/api/admin/gift-cards', { amount: 200, code: 'TEST-GIFT-1', note: 'هدية اختبار' });
-  check('إنشاء بطاقة هدية بكود وقيمة', r.status === 200 && r.data.gift_card.code === 'TEST-GIFT-1');
-  const giftId = r.data.gift_card.id;
-  r = await admin('POST', '/api/admin/gift-cards', { amount: 200, code: 'TEST-GIFT-1' });
-  check('رفض كود بطاقة هدية مكرر', r.status === 400);
-  r = await admin('POST', '/api/admin/gift-cards', { amount: 50, expires_at: '2020-01-01T00:00:00.000Z' });
-  check('رفض بطاقة هدية منتهية من البداية', r.status === 400);
-  r = await customer('POST', '/api/account/wallet/redeem', { code: 'test-gift-1' });
-  check('شحن بطاقة الهدية في محفظة العميل مرة', r.status === 200 && r.data.balance === 600, JSON.stringify(r.data));
-  r = await customer('POST', '/api/account/wallet/redeem', { code: 'TEST-GIFT-1' });
-  check('رفض شحن بطاقة الهدية مرتين', r.status === 400);
-  r = await admin('POST', '/api/admin/gift-cards', { amount: 75, code: 'TEST-GIFT-OFF' });
-  const offGiftId = r.data.gift_card.id;
-  r = await admin('PATCH', '/api/admin/gift-cards/' + offGiftId, { status: 'disabled' });
-  check('إيقاف بطاقة هدية من الإدارة', r.status === 200);
-  r = await customer('POST', '/api/account/wallet/redeem', { code: 'TEST-GIFT-OFF' });
-  check('رفض شحن بطاقة موقوفة', r.status === 400);
-  r = await kitchen('GET', '/api/admin/gift-cards');
-  check('المطبخ ممنوع من بطاقات الهدايا', r.status === 403);
-  r = await admin('GET', '/api/admin/gift-cards?status=redeemed');
-  check('قائمة بطاقات الهدايا بحالتها', r.data.gift_cards.some(g => g.id === giftId && g.display_status === 'redeemed'));
-
-  r = await customer('POST', '/api/checkout/quote', { ...opsPayload, coupon_code: '', wallet_amount: 100 });
-  check('Quote يستخدم جزءًا من المحفظة ويحسب المتبقي',
-    r.data.wallet_used === 100 && Math.abs(r.data.due_amount - (r.data.total - 100)) < 0.01, JSON.stringify(r.data));
-  r = await guest('POST', '/api/checkout/quote', { ...opsPayload, coupon_code: '', wallet_amount: 100 });
-  check('الزائر لا يستخدم محفظة', r.status === 400);
-  r = await customer('POST', '/api/orders', { ...opsPayload, coupon_code: '', channel: 'web', wallet_amount: 10000 });
-  const walletOrder = r.data.order;
-  check('طلب مدفوع بالكامل من المحفظة بلا متبقي',
-    r.status === 200 && walletOrder.wallet_used === walletOrder.total
-    && walletOrder.due_amount === 0 && walletOrder.payment_status === 'paid', JSON.stringify(walletOrder));
-  r = await customer('GET', '/api/account/wallet');
-  check('خصم المحفظة عند الطلب مرة واحدة', Math.abs(r.data.balance - (600 - walletOrder.total)) < 0.01);
-  r = await admin('PATCH', '/api/admin/orders/' + walletOrder.id, { status: 'cancelled', cancel_reason: 'إلغاء اختبار المحفظة' });
-  check('إلغاء طلب المحفظة', r.status === 200);
-  r = await customer('GET', '/api/account/wallet');
-  check('إرجاع رصيد المحفظة عند الإلغاء', r.data.balance === 600
-    && r.data.transactions.some(x => x.kind === 'order_cancel_refund'));
-
-  /* ساعة سعيدة */
-  r = await guest('GET', '/api/bootstrap');
-  check('الساعة السعيدة معطلة افتراضيًا', !r.data.happy_hour?.active);
-  r = await admin('PUT', '/api/admin/settings', { settings: { happy_from: '25:00' } });
-  check('رفض وقت ساعة سعيدة غير صالح', r.status === 400);
-  r = await admin('PUT', '/api/admin/settings', { settings: { happy_days: '9' } });
-  check('رفض يوم ساعة سعيدة غير صالح', r.status === 400);
-  await admin('PUT', '/api/admin/settings', { settings: {
-    happy_enabled: 1, happy_days: '0,1,2,3,4,5,6', happy_from: '00:00', happy_to: '23:59',
-    happy_type: 'percent', happy_value: 10, happy_min_order: 0, happy_max_discount: 0, happy_stack_coupon: 0 } });
-  r = await guest('GET', '/api/bootstrap');
-  check('الساعة السعيدة ظاهرة للعميل بعد التفعيل', r.data.happy_hour?.active === true && !!r.data.happy_hour.ends_at);
-  r = await customer('POST', '/api/checkout/quote', { ...opsPayload, coupon_code: '' });
-  const happyQuote = r.data;
-  check('خصم الساعة السعيدة 10% خادميًا',
-    Math.abs(happyQuote.happy_discount - Math.round(happyQuote.subtotal * 0.1 * 100) / 100) < 0.01,
-    JSON.stringify(happyQuote));
-  r = await customer('POST', '/api/checkout/quote', { ...opsPayload, coupon_code: 'SOON20' });
-  check('بلا جمع: يطبق خصم الكوبون الأكبر فقط', r.data.discount > 0 && !r.data.happy_discount);
-  await admin('PUT', '/api/admin/settings', { settings: { happy_stack_coupon: 1, happy_max_discount: 5 } });
-  r = await customer('POST', '/api/checkout/quote', { ...opsPayload, coupon_code: 'SOON20' });
-  check('الجمع عند التفعيل مع سقف أقصى للخصم', r.data.discount > 0 && r.data.happy_discount === 5);
-  await admin('PUT', '/api/admin/settings', { settings: { happy_stack_coupon: 0, happy_max_discount: 0, happy_min_order: 999999 } });
-  r = await customer('POST', '/api/checkout/quote', { ...opsPayload, coupon_code: '' });
-  check('لا خصم ساعة سعيدة تحت الحد الأدنى', !r.data.happy_discount);
-  await admin('PUT', '/api/admin/settings', { settings: { happy_min_order: 0 } });
-  r = await customer('POST', '/api/orders', { ...opsPayload, coupon_code: '', channel: 'web' });
-  const happyOrder = r.data.order;
-  check('خصم الساعة السعيدة محفوظ على الطلب', happyOrder.happy_discount > 0);
-  await admin('PUT', '/api/admin/settings', { settings: { happy_enabled: 0 } });
-  r = await customer('POST', '/api/checkout/quote', { ...opsPayload, coupon_code: '' });
-  check('إيقاف الساعة السعيدة يوقف الخصم', !r.data.happy_discount);
-
-  /* سلال متروكة */
-  await customer('PUT', '/api/cart', { items: opsItems });
-  await admin('PUT', '/api/admin/settings', { settings: { abandoned_cart_hours: 0 } });
-  r = await admin('GET', '/api/admin/abandoned-carts');
-  const abandonedRow = r.data.carts.find(c => c.user_id === custRow.id);
-  check('سلة متروكة بالأصناف والإجمالي وواتساب',
-    !!abandonedRow && abandonedRow.items.length === 1 && abandonedRow.total > 0 && !!abandonedRow.whatsapp_url,
-    JSON.stringify(r.data.carts));
-  r = await kitchen('GET', '/api/admin/abandoned-carts');
-  check('المطبخ ممنوع من السلال المتروكة', r.status === 403);
-  r = await admin('GET', '/api/admin/live');
-  check('عدّاد حي للسلال المتروكة', r.data.abandoned_carts >= 1);
-  r = await admin('GET', '/api/admin/search?q=' + encodeURIComponent('TEST-GIFT'));
-  check('بحث الإدارة يشمل بطاقات الهدايا', (r.data.gift_cards || []).some(g => g.code === 'TEST-GIFT-1'));
-  r = await kitchen('GET', '/api/admin/search?q=' + encodeURIComponent('TEST-GIFT'));
-  check('بحث المطبخ لا يكشف بطاقات الهدايا', !(r.data.gift_cards || []).length);
-  r = await admin('POST', '/api/admin/abandoned-carts/' + custRow.id + '/contacted', {});
-  check('وسم تم التواصل مع السلة المتروكة', r.status === 200);
-  r = await admin('GET', '/api/admin/abandoned-carts');
-  check('السلة لا تتكرر بعد التواصل', !r.data.carts.some(c => c.user_id === custRow.id));
-  await customer('PUT', '/api/cart', { items: opsItems });
-  r = await admin('GET', '/api/admin/abandoned-carts');
-  check('تحديث العميل لسلته يعيدها للمتابعة', r.data.carts.some(c => c.user_id === custRow.id));
-  await admin('POST', '/api/admin/abandoned-carts/' + custRow.id + '/contacted', {});
-  await admin('PUT', '/api/admin/settings', { settings: { abandoned_cart_hours: 2 } });
-
-  /* إسناد توصيل وتجاوز موثق */
-  r = await admin('GET', '/api/admin/staff');
-  const kitchenId = r.data.staff.find(u => u.email === 'kitchen@test.local').id;
-  r = await guest('POST', '/api/orders', { ...opsPayload, customer_name: 'زائر تجاوز', phone: '01000000015', coupon_code: '', channel: 'web' });
-  const overrideOrder = r.data.order;
-  r = await admin('PATCH', '/api/admin/orders/' + overrideOrder.id, { assigned_to: kitchenId });
-  check('رفض إسناد التوصيل لموظف بلا صلاحية توصيل', r.status === 400);
-  r = await admin('PATCH', '/api/admin/orders/' + overrideOrder.id, { status: 'delivered', delivery_override: true });
-  check('تجاوز رمز التسليم بلا سبب مرفوض', r.status === 400);
-  r = await admin('PATCH', '/api/admin/orders/' + overrideOrder.id,
-    { status: 'delivered', delivery_override: true, note: 'العميل استلم من الفرع مباشرة' });
-  check('تجاوز رمز التسليم بسبب ينجح', r.status === 200 && r.data.order.status === 'delivered');
-  r = await admin('GET', '/api/admin/audit');
-  check('تجاوز رمز التسليم موثق في السجل', r.data.logs.some(l => l.action === 'order.delivery_override'));
-
-  /* دفع جزئي واسترداد */
-  r = await customer('POST', '/api/orders', { ...opsPayload, coupon_code: '', channel: 'web' });
-  const partialOrder = r.data.order;
-  r = await admin('POST', '/api/admin/orders/' + partialOrder.id + '/payments', { amount: 30, method: 'cash' });
-  check('دفعة جزئية وحالة مدفوع جزئيًا',
-    r.status === 200 && r.data.order.payment_status === 'partially_paid'
-    && Math.abs(r.data.order.due_amount - (partialOrder.total - 30)) < 0.01, JSON.stringify(r.data));
-  r = await admin('POST', '/api/admin/orders/' + partialOrder.id + '/payments', { amount: 999999, method: 'cash' });
-  check('رفض دفعة أكبر من المتبقي', r.status === 400);
-  r = await kitchen('POST', '/api/admin/orders/' + partialOrder.id + '/payments', { amount: 1, method: 'cash' });
-  check('المطبخ ممنوع من تسجيل الدفعات', r.status === 403);
-  r = await admin('POST', '/api/admin/orders/' + partialOrder.id + '/refund', { amount: 10 });
-  check('رفض الاسترداد بلا سبب', r.status === 400);
-  r = await admin('POST', '/api/admin/orders/' + partialOrder.id + '/refund', { amount: 999, reason: 'أكبر من المدفوع' });
-  check('رفض استرداد أكبر من المدفوع', r.status === 400);
-  r = await admin('POST', '/api/admin/orders/' + partialOrder.id + '/refund', { amount: 10, reason: 'صنف ناقص' });
-  check('استرداد جزئي خارجي وحالته',
-    r.status === 200 && r.data.order.payment_status === 'partially_refunded' && r.data.order.refunded_amount === 10);
-  r = await customer('GET', '/api/account/wallet');
-  const balanceBeforeWalletRefund = r.data.balance;
-  r = await admin('POST', '/api/admin/orders/' + partialOrder.id + '/refund',
-    { amount: 5, reason: 'تعويض في المحفظة', to_wallet: true });
-  check('استرداد إلى محفظة العميل', r.status === 200 && r.data.order.refunded_amount === 15);
-  r = await customer('GET', '/api/account/wallet');
-  check('رصيد المحفظة زاد بقيمة الاسترداد', r.data.balance === balanceBeforeWalletRefund + 5
-    && r.data.transactions.some(x => x.kind === 'refund'));
-  r = await admin('GET', '/api/admin/live');
-  check('عدّاد حي للمدفوع جزئيًا', r.data.partially_paid >= 1);
-  r = await admin('PATCH', '/api/admin/orders/' + partialOrder.id, { payment_status: 'refunded' });
-  check('الاسترداد اليدوي من حالة الدفع مرفوض ويُوجَّه لزر الاسترداد', r.status === 400);
-  r = await admin('GET', '/api/admin/orders?filter=payment_pending');
-  check('فلتر الدفع المعلق يشمل المدفوع جزئيًا', r.data.orders.some(o => o.id === partialOrder.id));
-  const dueNow = partialOrder.total - 30 + 15;
-  r = await admin('POST', '/api/admin/orders/' + partialOrder.id + '/payments', { amount: dueNow, method: 'cash' });
-  check('إكمال المتبقي يصفّر المستحق', r.status === 200 && r.data.order.due_amount === 0
-    && r.data.order.payment_status === 'paid');
-
-  /* ورديات موظفين */
-  r = await kitchen('POST', '/api/account/shift/clock-in', {});
-  check('بدء وردية الموظف نفسه', r.status === 200 && !!r.data.open_shift.id);
-  r = await kitchen('POST', '/api/account/shift/clock-in', {});
-  check('منع ورديتين مفتوحتين', r.status === 400);
-  r = await customer('POST', '/api/account/shift/clock-in', {});
-  check('العميل لا يسجل وردية', r.status === 403);
-  r = await admin('GET', '/api/admin/shifts');
-  check('الإدارة ترى الحاضرين الآن', r.data.present.some(x => x.user_name === 'طباخ'));
-  r = await admin('GET', '/api/admin/live');
-  check('عدّاد حي للحاضرين', r.data.present_staff >= 1);
-  r = await kitchen('POST', '/api/account/shift/clock-out', {});
-  check('إنهاء الوردية', r.status === 200);
-  r = await kitchen('POST', '/api/account/shift/clock-out', {});
-  check('منع إنهاء بلا وردية مفتوحة', r.status === 400);
-  r = await delivery('POST', '/api/account/shift/clock-in', {});
-  const deliveryShiftId = r.data.open_shift.id;
-  r = await admin('POST', '/api/admin/shifts/' + deliveryShiftId + '/close', { note: 'نسي الإغلاق' });
-  check('إغلاق وردية قسري من الإدارة', r.status === 200);
-  r = await admin('GET', '/api/admin/shifts/export');
-  check('تصدير الورديات CSV', r.status === 200 && String(r.data).includes('طباخ'));
-  r = await admin('GET', '/api/admin/staff');
-  check('قائمة الموظفين بلا وردية مفتوحة بعد الإغلاق',
-    r.data.staff.every(u => !u.open_shift));
-
-  /* تقارير ونسخة احتياطية وواجهة الجولة */
-  r = await admin('GET', '/api/admin/reports');
-  check('تقارير المحفظة والهدايا والساعة السعيدة والاسترداد والورديات',
-    r.data.summary.happy_discounts > 0 && r.data.summary.refunds >= 15
-    && typeof r.data.summary.net_revenue === 'number'
-    && r.data.wallet.liability >= 600 && typeof r.data.gift_cards.active_value === 'number'
-    && typeof r.data.shifts.total_hours === 'number', JSON.stringify(r.data.summary));
-  r = await admin('GET', '/api/admin/wallet');
-  check('تقرير التزامات المحافظ للإدارة', r.data.liability >= 600 && r.data.customers_with_balance >= 1);
-  r = await admin('GET', '/api/admin/backup');
-  check('النسخة الاحتياطية تشمل جداول الجولة الجديدة',
-    Array.isArray(r.data.tables.wallet_transactions) && Array.isArray(r.data.tables.gift_cards)
-    && Array.isArray(r.data.tables.staff_shifts));
-  const appJs9 = await (await fetch(base + '/app.js')).text();
-  check('الواجهة فيها محفظة وهدايا وساعة سعيدة وسلال وتوصيل وورديات',
-    appJs9.includes('adminWallet') && appJs9.includes('adminGiftCards') && appJs9.includes('adminAbandoned')
-    && appJs9.includes('adminShifts') && appJs9.includes('adminDelivery') && appJs9.includes('happyBannerHtml')
-    && appJs9.includes('deliveryCodeHtml') && appJs9.includes('gift-redeem-form')
-    && appJs9.includes('od-refund-add') && appJs9.includes('shift-widget'));
-
-
   /* صفحات ثابتة وSEO */
   const home = await (await fetch(base + '/')).text();
   check('الواجهة تُخدَّم من الخادم', home.includes('id="app"'));
@@ -721,6 +489,15 @@ try {
   check('Service Worker لا يخزن API', swRes.status === 200 && swText.includes("startsWith('/api/')"));
   const iconRes = await fetch(base + '/icon.svg');
   check('أيقونة PWA تُخدَّم', iconRes.status === 200 && (iconRes.headers.get('content-type') || '').includes('image/svg+xml'));
+  const indexHtml = await (await fetch(base + '/')).text();
+  check('شاشة تحميل افتتاحية باسم المطعم', indexHtml.includes('id="boot-splash"') && indexHtml.includes('وصايه') && indexHtml.includes('id="page-progress"'));
+  const appJs9 = await (await fetch(base + '/app.js')).text();
+  check('شاشة التحميل تختفي عند الجاهزية ولها إعادة محاولة عند الفشل',
+    appJs9.includes('hideBootSplash') && appJs9.includes('bootSplashRetry') && appJs9.includes('splashSlowTimer'));
+  check('شريط تقدم عند تحميل الصفحات', appJs9.includes('showPageProgress') && appJs9.includes('hidePageProgress'));
+  const cssText = await (await fetch(base + '/styles.css')).text();
+  check('أنيميشن تحميل هادئ يحترم تقليل الحركة',
+    cssText.includes('#boot-splash') && cssText.includes('splash-slide') && cssText.includes('prefers-reduced-motion'));
 } catch (e) {
   failed++; console.error('خطأ غير متوقع:', e);
 } finally {

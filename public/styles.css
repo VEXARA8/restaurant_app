@@ -990,23 +990,29 @@ table.tbl th,table.tbl td{padding:.55rem .6rem}
   .referral-code{flex-wrap:wrap;gap:.6rem}
 }
 
-/* محفظة وساعة سعيدة ورمز تسليم وورديات — هادية وصغيرة */
-.happy-banner{display:flex;align-items:center;gap:.7rem;flex-wrap:wrap;background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:.65rem .9rem;margin:.6rem 0;font-size:.85rem}
-.happy-banner .hb-ic{font-size:1.15rem}
-.happy-banner .hb-text{display:flex;flex-direction:column;gap:.05rem;flex:1;min-width:150px}
-.happy-banner .hb-text small{color:var(--muted)}
-.happy-banner .hb-count{font-weight:700;color:var(--primary);font-variant-numeric:tabular-nums}
-.happy-note{font-size:.82rem;color:var(--muted)}
-.wallet-card .wallet-balance{font-size:1.7rem;font-weight:800;margin:.2rem 0}
-.wallet-tx{padding:.35rem 0;border-bottom:1px dashed var(--border)}
-.wallet-tx:last-child{border-bottom:0}
-.wallet-check{border:1px solid var(--border);border-radius:12px;padding:.6rem .8rem}
-.delivery-code-box{display:flex;flex-direction:column;align-items:center;gap:.15rem;text-align:center;border:1.5px dashed var(--primary);border-radius:14px;padding:.7rem;margin:.7rem 0;font-size:.85rem}
-.delivery-code-box b{font-size:1.6rem;letter-spacing:.35em;font-variant-numeric:tabular-nums}
-.delivery-code-box small{color:var(--muted)}
-.shift-widget{margin-bottom:.6rem}
-.totals .grand.due{color:var(--primary)}
-@media (max-width:640px){
-  .happy-banner{gap:.5rem;padding:.55rem .7rem}
-  .delivery-code-box b{font-size:1.35rem}
+/* ---------- شاشة التحميل الافتتاحية وشريط تقدم الصفحات ---------- */
+#boot-splash{position:fixed;inset:0;z-index:300;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:.55rem;
+  padding:1.5rem;text-align:center;background:var(--bg);transition:opacity .35s ease,visibility .35s}
+#boot-splash.hide{opacity:0;visibility:hidden;pointer-events:none}
+.splash-icon{width:58px;height:58px;border-radius:16px;box-shadow:var(--shadow-sm);animation:splash-pulse 1.6s ease-in-out infinite}
+.splash-name{font-family:'Cairo','IBM Plex Sans Arabic',sans-serif;font-size:1.45rem;font-weight:800;line-height:1.3}
+.splash-bar{width:150px;max-width:60vw;height:5px;border-radius:99px;background:var(--surface3);overflow:hidden;margin-top:.35rem}
+.splash-bar span{display:block;height:100%;width:42%;border-radius:99px;background:var(--grad);animation:splash-slide 1.15s ease-in-out infinite}
+.splash-text{font-size:.88rem;color:var(--muted)}
+#splash-action .btn{margin-top:.6rem}
+@keyframes splash-slide{0%{transform:translateX(160%)}100%{transform:translateX(-260%)}}
+html[dir="ltr"] .splash-bar span{animation-name:splash-slide-ltr}
+@keyframes splash-slide-ltr{0%{transform:translateX(-110%)}100%{transform:translateX(360%)}}
+@keyframes splash-pulse{0%,100%{transform:scale(1)}50%{transform:scale(1.05)}}
+#page-progress{position:fixed;top:0;inset-inline-start:0;height:3px;width:0;z-index:290;background:var(--grad);
+  border-radius:0 99px 99px 0;opacity:0;transition:opacity .25s}
+#page-progress.on{opacity:1;animation:page-progress 1.1s ease-in-out infinite}
+@keyframes page-progress{0%{width:8%}55%{width:68%}100%{width:92%}}
+.spinner{width:36px;height:36px;border-width:3px;margin:2.2rem auto}
+.btn-spinner{display:inline-block;width:14px;height:14px;vertical-align:-2px;border:2px solid currentColor;
+  border-top-color:transparent;border-radius:50%;animation:spin .7s linear infinite}
+@media (prefers-reduced-motion:reduce){
+  .splash-icon,.splash-bar span,#page-progress.on,.btn-spinner{animation:none}
+  .splash-bar span{width:100%}
+  #boot-splash{transition:none}
 }

@@ -20,6 +20,16 @@
 </head>
 <body>
 <a class="skip-link" href="#app">تخطي إلى المحتوى</a>
+<div id="page-progress" aria-hidden="true"></div>
+<div id="boot-splash" role="status" aria-label="جارٍ تحميل الموقع">
+  <img class="splash-icon" src="/icon.svg" alt="" width="58" height="58">
+  <div class="splash-name" id="splash-name">وصايه</div>
+  <div class="splash-bar" aria-hidden="true"><span></span></div>
+  <div class="splash-text" id="splash-text">جارٍ التحميل…</div>
+  <div id="splash-action"></div>
+</div>
+<script>try{var n=localStorage.getItem('restaurant_name_cache');if(n)document.getElementById('splash-name').textContent=n;}catch(e){}</script>
+<noscript><style>#boot-splash{display:none}</style></noscript>
 <div id="offline-bar" role="status" hidden>📡 لا يوجد اتصال بالإنترنت حاليًا — بعض البيانات قد لا تُحدّث</div>
 <div id="topbar"></div>
 <header id="header"></header>

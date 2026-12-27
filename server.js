@@ -84,7 +84,7 @@ CREATE TABLE IF NOT EXISTS permissions(key TEXT PRIMARY KEY, name_ar TEXT, name_
 CREATE TABLE IF NOT EXISTS role_permissions(role_id TEXT, permission_key TEXT, PRIMARY KEY(role_id, permission_key));
 CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY, name TEXT, email TEXT UNIQUE, phone TEXT UNIQUE, password_hash TEXT,
   is_active INTEGER DEFAULT 1, email_verified INTEGER DEFAULT 0, phone_verified INTEGER DEFAULT 0,
-  points INTEGER DEFAULT 0, wallet_balance REAL DEFAULT 0, admin_notes TEXT DEFAULT '', tags TEXT DEFAULT '', referral_code TEXT, referred_by TEXT DEFAULT '', referral_rewarded INTEGER DEFAULT 0, last_login_at TEXT, created_at TEXT, deleted_at TEXT);
+  points INTEGER DEFAULT 0, admin_notes TEXT DEFAULT '', tags TEXT DEFAULT '', referral_code TEXT, referred_by TEXT DEFAULT '', referral_rewarded INTEGER DEFAULT 0, last_login_at TEXT, created_at TEXT, deleted_at TEXT);
 CREATE TABLE IF NOT EXISTS user_roles(user_id TEXT, role_id TEXT, PRIMARY KEY(user_id, role_id));
 CREATE TABLE IF NOT EXISTS user_permissions(user_id TEXT, permission_key TEXT, effect TEXT, PRIMARY KEY(user_id, permission_key));
 CREATE TABLE IF NOT EXISTS sessions(id TEXT PRIMARY KEY, user_id TEXT, token_hash TEXT UNIQUE, expires_at TEXT, created_at TEXT, ip TEXT, ua TEXT);
@@ -103,7 +103,7 @@ CREATE TABLE IF NOT EXISTS delivery_zones(id TEXT PRIMARY KEY, branch_id TEXT, n
 CREATE TABLE IF NOT EXISTS product_branches(product_id TEXT, branch_id TEXT, PRIMARY KEY(product_id, branch_id));
 CREATE TABLE IF NOT EXISTS addresses(id TEXT PRIMARY KEY, user_id TEXT, label TEXT, city TEXT, area TEXT, street TEXT, building TEXT, floor TEXT, apartment TEXT, landmark TEXT, lat REAL, lng REAL, is_default INTEGER DEFAULT 0, created_at TEXT);
 CREATE TABLE IF NOT EXISTS favorites(user_id TEXT, product_id TEXT, created_at TEXT, PRIMARY KEY(user_id, product_id));
-CREATE TABLE IF NOT EXISTS carts(id TEXT PRIMARY KEY, user_id TEXT UNIQUE, items TEXT DEFAULT '[]', updated_at TEXT, contacted_at TEXT, contacted_by TEXT DEFAULT '');
+CREATE TABLE IF NOT EXISTS carts(id TEXT PRIMARY KEY, user_id TEXT UNIQUE, items TEXT DEFAULT '[]', updated_at TEXT);
 CREATE TABLE IF NOT EXISTS coupons(id TEXT PRIMARY KEY, code TEXT UNIQUE, name_ar TEXT, name_en TEXT, type TEXT, value REAL,
   min_order REAL DEFAULT 0, max_discount REAL DEFAULT 0, starts_at TEXT, ends_at TEXT, usage_limit INTEGER DEFAULT 0,
   per_user_limit INTEGER DEFAULT 0, scope TEXT DEFAULT 'all', scope_id TEXT DEFAULT '', user_id TEXT DEFAULT '',
@@ -116,16 +116,13 @@ CREATE TABLE IF NOT EXISTS orders(id TEXT PRIMARY KEY, code TEXT UNIQUE, invoice
   customer_name TEXT, phone TEXT, email TEXT DEFAULT '', fulfillment TEXT, address TEXT DEFAULT '', lat REAL, lng REAL,
   scheduled_at TEXT, channel TEXT DEFAULT 'web', status TEXT DEFAULT 'new', payment_method TEXT, payment_status TEXT DEFAULT 'unpaid',
   payment_proof TEXT DEFAULT '', subtotal REAL, discount REAL DEFAULT 0, coupon_code TEXT DEFAULT '', points_used INTEGER DEFAULT 0,
-  points_discount REAL DEFAULT 0, happy_discount REAL DEFAULT 0, wallet_used REAL DEFAULT 0,
-  delivery_fee REAL DEFAULT 0, tax REAL DEFAULT 0, payment_fee REAL DEFAULT 0, total REAL,
-  paid_amount REAL DEFAULT 0, refunded_amount REAL DEFAULT 0,
-  delivery_code TEXT DEFAULT '', delivery_code_used_at TEXT,
+  points_discount REAL DEFAULT 0, delivery_fee REAL DEFAULT 0, tax REAL DEFAULT 0, payment_fee REAL DEFAULT 0, total REAL,
   notes TEXT DEFAULT '', internal_notes TEXT DEFAULT '', cancel_reason TEXT DEFAULT '', assigned_to TEXT DEFAULT '',
   created_at TEXT, updated_at TEXT);
 CREATE TABLE IF NOT EXISTS order_items(id TEXT PRIMARY KEY, order_id TEXT, product_id TEXT, name_ar TEXT, name_en TEXT,
   unit_price REAL, qty INTEGER, options TEXT DEFAULT '[]', removed TEXT DEFAULT '', notes TEXT DEFAULT '', line_total REAL);
 CREATE TABLE IF NOT EXISTS order_history(id TEXT PRIMARY KEY, order_id TEXT, status TEXT, note TEXT DEFAULT '', actor_id TEXT DEFAULT '', created_at TEXT);
-CREATE TABLE IF NOT EXISTS payments(id TEXT PRIMARY KEY, order_id TEXT, method TEXT, amount REAL, status TEXT, reference TEXT DEFAULT '', proof TEXT DEFAULT '', kind TEXT DEFAULT 'payment', reason TEXT DEFAULT '', actor_id TEXT DEFAULT '', created_at TEXT, updated_at TEXT);
+CREATE TABLE IF NOT EXISTS payments(id TEXT PRIMARY KEY, order_id TEXT, method TEXT, amount REAL, status TEXT, reference TEXT DEFAULT '', proof TEXT DEFAULT '', created_at TEXT, updated_at TEXT);
 CREATE TABLE IF NOT EXISTS reviews(id TEXT PRIMARY KEY, user_id TEXT, order_id TEXT, product_id TEXT, rating INTEGER, comment TEXT DEFAULT '',
   image TEXT DEFAULT '', status TEXT DEFAULT 'pending', created_at TEXT, UNIQUE(order_id, product_id));
 CREATE TABLE IF NOT EXISTS notifications(id TEXT PRIMARY KEY, user_id TEXT, role_slug TEXT DEFAULT '', title_ar TEXT, body_ar TEXT DEFAULT '',
@@ -148,17 +145,6 @@ CREATE INDEX IF NOT EXISTS idx_reservations_status ON reservations(status, reser
 CREATE INDEX IF NOT EXISTS idx_reservations_user ON reservations(user_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_catering_status ON catering_requests(status, event_date);
 CREATE INDEX IF NOT EXISTS idx_catering_user ON catering_requests(user_id, created_at);
-CREATE TABLE IF NOT EXISTS wallet_transactions(id TEXT PRIMARY KEY, user_id TEXT, amount REAL, balance_after REAL,
-  kind TEXT, reason TEXT DEFAULT '', order_id TEXT DEFAULT '', gift_card_id TEXT DEFAULT '', actor_id TEXT DEFAULT '', created_at TEXT);
-CREATE INDEX IF NOT EXISTS idx_wallet_user ON wallet_transactions(user_id, created_at);
-CREATE TABLE IF NOT EXISTS gift_cards(id TEXT PRIMARY KEY, code TEXT UNIQUE, amount REAL, status TEXT DEFAULT 'active',
-  expires_at TEXT, redeemed_by TEXT DEFAULT '', redeemed_at TEXT, created_by TEXT DEFAULT '', note TEXT DEFAULT '',
-  created_at TEXT, updated_at TEXT);
-CREATE INDEX IF NOT EXISTS idx_gift_cards_status ON gift_cards(status, created_at);
-CREATE TABLE IF NOT EXISTS staff_shifts(id TEXT PRIMARY KEY, user_id TEXT, started_at TEXT, ended_at TEXT,
-  note TEXT DEFAULT '', closed_by TEXT DEFAULT '', created_at TEXT);
-CREATE INDEX IF NOT EXISTS idx_shifts_user ON staff_shifts(user_id, started_at);
-CREATE INDEX IF NOT EXISTS idx_shifts_open ON staff_shifts(ended_at, started_at);
 `;
 
 /* ---------------- Permissions & roles seed ---------------- */
@@ -194,22 +180,13 @@ const PERMS = [
   ['reservations.manage', 'إدارة حجوزات الطاولات', 'Manage table reservations', 'الحجوزات'],
   ['catering.view', 'عرض طلبات المناسبات', 'View catering requests', 'المناسبات'],
   ['catering.manage', 'إدارة طلبات المناسبات', 'Manage catering requests', 'المناسبات'],
-  ['wallet.view', 'عرض محافظ العملاء والتزاماتها', 'View customer wallets', 'المحفظة'],
-  ['wallet.manage', 'شحن وخصم محافظ العملاء', 'Adjust customer wallets', 'المحفظة'],
-  ['giftcards.view', 'عرض بطاقات الهدايا', 'View gift cards', 'المحفظة'],
-  ['giftcards.manage', 'إنشاء وإيقاف بطاقات الهدايا', 'Manage gift cards', 'المحفظة'],
-  ['abandoned.view', 'عرض السلال المتروكة', 'View abandoned carts', 'المبيعات'],
-  ['abandoned.manage', 'متابعة السلال المتروكة', 'Follow up abandoned carts', 'المبيعات'],
-  ['payments.refund', 'استرداد مدفوعات الطلبات', 'Refund order payments', 'المدفوعات'],
-  ['shifts.view', 'عرض حضور وورديات الموظفين', 'View staff shifts', 'الموظفون'],
-  ['shifts.manage', 'إدارة وإغلاق ورديات الموظفين', 'Manage staff shifts', 'الموظفون'],
 ];
 const ROLE_DEFS = [
   ['super_admin', 'المشرف العام', 'Super Admin', PERMS.map(p => p[0])],
   ['owner', 'المالك', 'Owner', PERMS.map(p => p[0]).filter(k => k !== 'backup.manage')],
-  ['admin', 'مدير النظام', 'Admin', ['dashboard.view', 'orders.view', 'orders.manage', 'orders.assign', 'products.view', 'products.manage', 'categories.manage', 'coupons.manage', 'customers.view', 'customers.manage', 'branches.manage', 'payments.view', 'payments.manage', 'reports.view', 'reviews.moderate', 'notifications.view', 'reservations.view', 'reservations.manage', 'catering.view', 'catering.manage', 'wallet.view', 'wallet.manage', 'giftcards.view', 'giftcards.manage', 'abandoned.view', 'abandoned.manage', 'payments.refund', 'shifts.view', 'shifts.manage']],
-  ['manager', 'مدير الفرع', 'Manager', ['dashboard.view', 'orders.view', 'orders.manage', 'orders.assign', 'products.view', 'coupons.manage', 'customers.view', 'staff.view', 'reports.view', 'notifications.view', 'reservations.view', 'reservations.manage', 'catering.view', 'catering.manage', 'wallet.view', 'giftcards.view', 'abandoned.view', 'abandoned.manage', 'shifts.view']],
-  ['cashier', 'الكاشير', 'Cashier', ['dashboard.view', 'orders.view', 'orders.manage', 'payments.view', 'payments.manage', 'notifications.view', 'reservations.view', 'reservations.manage', 'catering.view', 'wallet.view', 'abandoned.view']],
+  ['admin', 'مدير النظام', 'Admin', ['dashboard.view', 'orders.view', 'orders.manage', 'orders.assign', 'products.view', 'products.manage', 'categories.manage', 'coupons.manage', 'customers.view', 'customers.manage', 'branches.manage', 'payments.view', 'payments.manage', 'reports.view', 'reviews.moderate', 'notifications.view', 'reservations.view', 'reservations.manage', 'catering.view', 'catering.manage']],
+  ['manager', 'مدير الفرع', 'Manager', ['dashboard.view', 'orders.view', 'orders.manage', 'orders.assign', 'products.view', 'coupons.manage', 'customers.view', 'staff.view', 'reports.view', 'notifications.view', 'reservations.view', 'reservations.manage', 'catering.view', 'catering.manage']],
+  ['cashier', 'الكاشير', 'Cashier', ['dashboard.view', 'orders.view', 'orders.manage', 'payments.view', 'payments.manage', 'notifications.view', 'reservations.view', 'reservations.manage', 'catering.view']],
   ['kitchen', 'المطبخ', 'Kitchen Staff', ['kitchen.view', 'kitchen.update', 'notifications.view']],
   ['delivery', 'التوصيل', 'Delivery Staff', ['delivery.view', 'delivery.update', 'notifications.view']],
   ['customer', 'عميل', 'Customer', []],
@@ -243,19 +220,6 @@ async function seedRoles() {
       }
       await db.prepare("INSERT INTO settings(key,value) VALUES('reservations_perms_v1','1') ON CONFLICT(key) DO UPDATE SET value='1'").run();
     }
-    const flag2 = await db.prepare("SELECT value FROM settings WHERE key='ops_perms_v1'").get();
-    if (!flag2) {
-      const grants2 = { owner: ['wallet.view', 'wallet.manage', 'giftcards.view', 'giftcards.manage', 'abandoned.view', 'abandoned.manage', 'payments.refund', 'shifts.view', 'shifts.manage'],
-        admin: ['wallet.view', 'wallet.manage', 'giftcards.view', 'giftcards.manage', 'abandoned.view', 'abandoned.manage', 'payments.refund', 'shifts.view', 'shifts.manage'],
-        manager: ['wallet.view', 'giftcards.view', 'abandoned.view', 'abandoned.manage', 'shifts.view'],
-        cashier: ['wallet.view', 'abandoned.view'] };
-      for (const [slug, keys] of Object.entries(grants2)) {
-        const role = await db.prepare('SELECT id FROM roles WHERE slug=?').get(slug);
-        if (role) for (const k of keys)
-          await db.prepare('INSERT OR IGNORE INTO role_permissions(role_id,permission_key) VALUES(?,?)').run(role.id, k);
-      }
-      await db.prepare("INSERT INTO settings(key,value) VALUES('ops_perms_v1','1') ON CONFLICT(key) DO UPDATE SET value='1'").run();
-    }
   } catch { /* الإعدادات قد لا تكون جاهزة في أول تهيئة جزئية */ }
 }
 
@@ -282,9 +246,6 @@ const DEFAULT_SETTINGS = {
   daily_sales_goal: 0, low_stock_threshold: 5,
   reservations_enabled: 1, reservation_max_guests: 12, catering_enabled: 1, referral_points: 50,
   late_new_minutes: 15, late_confirmed_minutes: 20, late_preparing_minutes: 40,
-  wallet_enabled: 1, gift_cards_enabled: 1, abandoned_cart_hours: 2,
-  happy_enabled: 0, happy_days: '0,1,2,3,4,5,6', happy_from: '15:00', happy_to: '17:00',
-  happy_type: 'percent', happy_value: 10, happy_min_order: 0, happy_max_discount: 0, happy_stack_coupon: 0,
 };
 async function getSetting(k) {
   const r = await db.prepare('SELECT value FROM settings WHERE key=?').get(k);
@@ -319,13 +280,6 @@ async function ensureColumns() {
     ['users', 'admin_notes', "TEXT DEFAULT ''"], ['users', 'tags', "TEXT DEFAULT ''"],
     ['users', 'referral_code', 'TEXT'], ['users', 'referred_by', "TEXT DEFAULT ''"],
     ['users', 'referral_rewarded', 'INTEGER DEFAULT 0'], ['products', 'cost_price', 'REAL DEFAULT 0'],
-    ['users', 'wallet_balance', 'REAL DEFAULT 0'],
-    ['carts', 'contacted_at', 'TEXT'], ['carts', 'contacted_by', "TEXT DEFAULT ''"],
-    ['orders', 'happy_discount', 'REAL DEFAULT 0'], ['orders', 'wallet_used', 'REAL DEFAULT 0'],
-    ['orders', 'paid_amount', 'REAL DEFAULT 0'], ['orders', 'refunded_amount', 'REAL DEFAULT 0'],
-    ['orders', 'delivery_code', "TEXT DEFAULT ''"], ['orders', 'delivery_code_used_at', 'TEXT'],
-    ['payments', 'kind', "TEXT DEFAULT 'payment'"], ['payments', 'reason', "TEXT DEFAULT ''"],
-    ['payments', 'actor_id', "TEXT DEFAULT ''"],
   ];
   for (const [table, col, def] of cols) {
     try { await db.prepare('ALTER TABLE ' + table + ' ADD COLUMN ' + col + ' ' + def).run(); } catch { /* موجود أصلًا */ }
@@ -410,7 +364,7 @@ async function publicUser(u) {
   if (!u) return null;
   const roles = await userRoles(u.id);
   return {
-    id: u.id, name: u.name, email: u.email, phone: u.phone, points: u.points, wallet_balance: round2(u.wallet_balance || 0), referral_code: u.referral_code || '',
+    id: u.id, name: u.name, email: u.email, phone: u.phone, points: u.points, referral_code: u.referral_code || '',
     email_verified: !!u.email_verified, phone_verified: !!u.phone_verified,
     is_active: !!u.is_active, created_at: u.created_at, last_login_at: u.last_login_at,
     roles: roles.map(r => ({ id: r.id, slug: r.slug, name_ar: r.name_ar, name_en: r.name_en })),
@@ -679,12 +633,6 @@ function localMinutes(date, tz) {
     return h * 60 + min;
   } catch { return date.getHours() * 60 + date.getMinutes(); }
 }
-function localDay(date, tz) {
-  try {
-    const wd = new Intl.DateTimeFormat('en-US', { timeZone: tz || 'Africa/Cairo', weekday: 'short' }).format(date);
-    return ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].indexOf(wd);
-  } catch { return date.getDay(); }
-}
 function isOpenAt(settings, date = new Date()) {
   const open = parseClock(settings.open_time) ?? 11 * 60;
   const close = parseClock(settings.close_time) ?? 0;
@@ -716,174 +664,10 @@ async function validateScheduled(value) {
   if (!isOpenAt(settings, when)) bad('الموعد المختار خارج مواعيد عمل المطعم (' + settings.open_time + ' – ' + settings.close_time + ')');
   return when.toISOString();
 }
-
-/* ---------------- ساعة سعيدة + محفظة + مدفوعات ---------------- */
-function happyHourInfo(settings, date = new Date()) {
-  const enabled = !!num(settings.happy_enabled, 0);
-  const from = parseClock(settings.happy_from) ?? 15 * 60;
-  const to = parseClock(settings.happy_to) ?? 17 * 60;
-  const days = String(settings.happy_days ?? '0,1,2,3,4,5,6').split(',')
-    .map(x => Math.floor(num(x.trim(), -1))).filter(x => x >= 0 && x <= 6);
-  const cur = localMinutes(date, settings.timezone);
-  const day = localDay(date, settings.timezone);
-  let inWindow = false, remainMin = 0;
-  if (from === to) { inWindow = true; remainMin = 24 * 60; }
-  else if (to > from) { inWindow = cur >= from && cur < to; remainMin = to - cur; }
-  else { inWindow = cur >= from || cur < to; remainMin = cur >= from ? (24 * 60 - cur + to) : (to - cur); }
-  const active = enabled && days.includes(day) && inWindow;
-  return {
-    enabled, active, days, from: clockLabel(from), to: clockLabel(to),
-    type: settings.happy_type === 'fixed' ? 'fixed' : 'percent',
-    value: Math.max(0, num(settings.happy_value, 0)),
-    min_order: Math.max(0, num(settings.happy_min_order, 0)),
-    max_discount: Math.max(0, num(settings.happy_max_discount, 0)),
-    stack_coupon: !!num(settings.happy_stack_coupon, 0),
-    ends_at: active ? new Date(date.getTime() + Math.max(1, remainMin) * 60000).toISOString() : null,
-  };
-}
-function happyDiscountFor(info, subtotal) {
-  if (!info.active || subtotal < info.min_order || info.value <= 0) return 0;
-  let d = info.type === 'percent' ? subtotal * Math.min(100, info.value) / 100 : info.value;
-  if (info.max_discount > 0) d = Math.min(d, info.max_discount);
-  return round2(Math.min(d, subtotal));
-}
-function runChanges(result) {
-  if (!result) return 0;
-  if (typeof result.rowsAffected === 'number') return result.rowsAffected;
-  if (result.meta && typeof result.meta.changes === 'number') return result.meta.changes;
-  if (typeof result.changes === 'number') return result.changes;
-  return 1;
-}
-async function walletBalanceOf(userId) {
-  const u = await db.prepare('SELECT wallet_balance FROM users WHERE id=?').get(userId);
-  return round2(u?.wallet_balance || 0);
-}
-/* حركة محفظة واحدة بسجلها: لا رصيد سالب أبدًا، والتحديث مشروط بالرصيد نفسه. */
-async function applyWallet(userId, amount, kind, reason, orderId = '', giftCardId = '', actorId = '') {
-  amount = round2(amount);
-  if (!amount) bad('قيمة حركة المحفظة غير صالحة');
-  const res = await db.prepare('UPDATE users SET wallet_balance=ROUND(COALESCE(wallet_balance,0)+?,2) WHERE id=? AND COALESCE(wallet_balance,0)+? >= -0.001')
-    .run(amount, userId, amount);
-  if (!runChanges(res)) bad('رصيد المحفظة لا يكفي لهذه العملية');
-  const balance = await walletBalanceOf(userId);
-  const id = uid();
-  await db.prepare(`INSERT INTO wallet_transactions(id,user_id,amount,balance_after,kind,reason,order_id,gift_card_id,actor_id,created_at)
-    VALUES(?,?,?,?,?,?,?,?,?,?)`).run(id, userId, amount, balance, kind, str(reason, 300), orderId || '', giftCardId || '', actorId || '', now());
-  return { id, balance };
-}
-const PAYMENT_STATUS_AR = { unpaid: 'غير مدفوع', proof_submitted: 'إثبات بانتظار المراجعة', paid: 'مدفوع بالكامل',
-  partially_paid: 'مدفوع جزئيًا', partially_refunded: 'مسترد جزئيًا', refunded: 'مسترد بالكامل', failed: 'فشل الدفع' };
-function paymentSummary(o) {
-  const walletUsed = round2(o.wallet_used || 0);
-  const paid = round2(o.paid_amount || 0);
-  const refunded = round2(o.refunded_amount || 0);
-  const totalPaid = round2(walletUsed + paid - refunded);
-  const due = round2(Math.max(0, round2(o.total || 0) - totalPaid));
-  return { wallet_used: walletUsed, paid_amount: paid, refunded_amount: refunded,
-    total_paid: totalPaid, due_amount: due };
-}
-function derivePaymentStatus(o) {
-  const sum = paymentSummary(o);
-  const gross = round2(sum.wallet_used + sum.paid_amount);
-  if (gross > 0 && sum.refunded_amount >= gross - 0.001) return 'refunded';
-  if (sum.due_amount <= 0.001 && round2(o.total || 0) > 0) return 'paid';
-  if (sum.refunded_amount > 0) return 'partially_refunded';
-  if (sum.total_paid > 0) return 'partially_paid';
-  return ['proof_submitted', 'failed'].includes(o.payment_status) ? o.payment_status : 'unpaid';
-}
-async function refreshOrderPayment(orderId) {
-  const o = await db.prepare('SELECT * FROM orders WHERE id=?').get(orderId);
-  if (!o) return null;
-  const status = derivePaymentStatus(o);
-  await db.prepare('UPDATE orders SET payment_status=?, updated_at=? WHERE id=?').run(status, now(), orderId);
-  return { ...o, payment_status: status };
-}
-/* تسجيل دفعة حقيقية على طلب: مبلغ لا يتجاوز المتبقي، بسجل وسبب. */
-async function collectPayment(o, amount, method, reference = '', actorId = '', reason = '') {
-  amount = round2(amount);
-  const sum = paymentSummary(o);
-  if (!(amount > 0)) bad('مبلغ الدفعة غير صالح');
-  if (amount > sum.due_amount + 0.001) bad('المبلغ أكبر من المتبقي على الطلب (' + sum.due_amount + ')');
-  const id = uid();
-  await db.prepare(`INSERT INTO payments(id,order_id,method,amount,status,reference,proof,kind,reason,actor_id,created_at,updated_at)
-    VALUES(?,?,?,?,?,'','','payment',?,?,?,?)`).run(id, o.id, str(method || o.payment_method, 60), amount, 'paid',
-    str(reason, 300), actorId || '', now(), now());
-  if (reference) await db.prepare('UPDATE payments SET reference=? WHERE id=?').run(str(reference, 120), id);
-  await db.prepare('UPDATE orders SET paid_amount=ROUND(COALESCE(paid_amount,0)+?,2), updated_at=? WHERE id=?')
-    .run(amount, now(), o.id);
-  return await refreshOrderPayment(o.id);
-}
-async function refundPayment(o, amount, reason, toWallet, actorId = '') {
-  amount = round2(amount);
-  const sum = paymentSummary(o);
-  if (!(amount > 0)) bad('مبلغ الاسترداد غير صالح');
-  if (!str(reason, 300)) bad('اكتب سبب الاسترداد');
-  if (amount > sum.total_paid + 0.001) bad('الاسترداد أكبر من المدفوع فعليًا (' + sum.total_paid + ')');
-  if (toWallet && !o.user_id) bad('الاسترداد للمحفظة يحتاج عميلًا مسجلًا صاحب الطلب');
-  const id = uid();
-  await db.prepare(`INSERT INTO payments(id,order_id,method,amount,status,reference,proof,kind,reason,actor_id,created_at,updated_at)
-    VALUES(?,?,?,?,?,'','','refund',?,?,?,?)`).run(id, o.id, toWallet ? 'wallet_balance' : o.payment_method, amount, 'paid',
-    str(reason, 300), actorId || '', now(), now());
-  await db.prepare('UPDATE orders SET refunded_amount=ROUND(COALESCE(refunded_amount,0)+?,2), updated_at=? WHERE id=?')
-    .run(amount, now(), o.id);
-  let wallet = null;
-  if (toWallet) wallet = await applyWallet(o.user_id, amount, 'refund',
-    'استرداد طلب ' + o.code + ' — ' + str(reason, 200), o.id, '', actorId);
-  const order = await refreshOrderPayment(o.id);
-  return { order, wallet };
-}
-const makeDeliveryCode = () => String(crypto.randomInt(1000, 10000));
-/* سلال حسابات مسجلة غير فارغة ومتروكة منذ مدة مضبوطة، ولم يُتواصل بعد آخر تحديث لها */
-async function abandonedCarts() {
-  const settings = await allSettings();
-  const hours = Math.max(0, num(settings.abandoned_cart_hours, 2));
-  const cutoff = Date.now() - hours * 3600e3;
-  const rows = await db.prepare(`SELECT c.*, u.name, u.email, u.phone FROM carts c JOIN users u ON u.id=c.user_id
-    WHERE u.deleted_at IS NULL ORDER BY c.updated_at ASC LIMIT 500`).all();
-  const out = [];
-  for (const c of rows) {
-    let items = [];
-    try { items = JSON.parse(c.items || '[]'); } catch { items = []; }
-    if (!Array.isArray(items) || !items.length) continue;
-    const updatedMs = new Date(c.updated_at || 0).getTime();
-    if (!(updatedMs <= cutoff)) continue;
-    if (c.contacted_at && new Date(c.contacted_at).getTime() >= updatedMs) continue;
-    const lines = [];
-    let total = 0;
-    for (const it of items.slice(0, 60)) {
-      const qty = Math.min(99, Math.max(1, Math.floor(num(it.qty, 1))));
-      const prod = await db.prepare('SELECT * FROM products WHERE id=?').get(String(it.product_id || ''));
-      let unit = prod ? prod.price : num(it._unit, 0);
-      if (prod && Array.isArray(it.option_ids)) {
-        for (const oid of it.option_ids) {
-          const opt = await db.prepare('SELECT price_delta FROM product_options WHERE id=? AND product_id=?').get(String(oid), prod.id);
-          if (opt) unit += opt.price_delta;
-        }
-      }
-      unit = round2(unit);
-      total += unit * qty;
-      lines.push({ product_id: String(it.product_id || ''), name_ar: prod?.name_ar || it._name || 'صنف',
-        name_en: prod?.name_en || it._name || 'Item', qty, unit_price: unit, line_total: round2(unit * qty),
-        available: !!(prod && prod.is_available) });
-    }
-    const waPhone = cleanPhone(c.phone).replace(/^\+/, '');
-    const msg = 'أهلًا ' + (c.name || '') + '، لاحظنا إن سلتك في ' + settings.restaurant_name_ar +
-      ' لسه فيها ' + lines.map(l => l.name_ar + ' × ' + l.qty).join('، ') +
-      '. لو محتاج مساعدة في إتمام الطلب إحنا موجودين.';
-    out.push({ user_id: c.user_id, name: c.name, email: c.email, phone: c.phone, items: lines,
-      items_count: lines.reduce((a, l) => a + l.qty, 0), total: round2(total), updated_at: c.updated_at,
-      age_hours: Math.max(0, Math.floor((Date.now() - updatedMs) / 36000) / 100),
-      contacted_at: c.contacted_at || null,
-      whatsapp_url: waPhone ? 'https://wa.me/' + waPhone + '?text=' + encodeURIComponent(msg) : null });
-  }
-  return out;
-}
-
 const ORDER_STATUSES = ['new', 'reviewing', 'confirmed', 'preparing', 'ready', 'out_for_delivery', 'delivered', 'cancelled'];
 const STATUS_AR = { new: 'جديد', reviewing: 'قيد المراجعة', confirmed: 'تم التأكيد', preparing: 'قيد التحضير', ready: 'جاهز للاستلام', out_for_delivery: 'خرج للتوصيل', delivered: 'تم التسليم', cancelled: 'ملغي' };
-async function orderRow(o, withItems = true, viewer = null, opts = {}) {
-  const out = { ...o, status_ar: STATUS_AR[o.status] || o.status, ...lateInfo(o, await allSettings()),
-    ...paymentSummary(o), payment_status_ar: PAYMENT_STATUS_AR[o.payment_status] || o.payment_status };
+async function orderRow(o, withItems = true, viewer = null) {
+  const out = { ...o, status_ar: STATUS_AR[o.status] || o.status, ...lateInfo(o, await allSettings()) };
   if (withItems) out.items = (await db.prepare('SELECT * FROM order_items WHERE order_id=?').all(o.id))
     .map(i => ({ ...i, options: JSON.parse(i.options || '[]') }));
   out.history = await db.prepare('SELECT * FROM order_history WHERE order_id=? ORDER BY created_at').all(o.id);
@@ -892,21 +676,8 @@ async function orderRow(o, withItems = true, viewer = null, opts = {}) {
   const pm = await db.prepare('SELECT name_ar,name_en FROM payment_methods WHERE code=?').get(o.payment_method);
   out.payment_name_ar = pm?.name_ar || o.payment_method; out.payment_name_en = pm?.name_en || o.payment_method;
   if (o.assigned_to) { const a = await db.prepare('SELECT name FROM users WHERE id=?').get(o.assigned_to); out.assigned_name = a?.name || ''; }
-  out.payments = (await db.prepare('SELECT id,method,amount,status,reference,kind,reason,created_at FROM payments WHERE order_id=? ORDER BY created_at').all(o.id))
-    .map(x => ({ ...x, kind: x.kind || 'payment' }));
-  /* رمز التسليم للعميل صاحب الطلب (أو تتبع برقمه وهاتفه) وللإدارة صاحبة صلاحية الطلبات فقط،
-     ولا يظهر أبدًا لموظف التوصيل أو المطبخ. الملاحظات الداخلية للإدارة فقط. */
-  let canSeeCode = !!opts.showDeliveryCode || !!(viewer && o.user_id && viewer.id === o.user_id);
-  let isAdminViewer = false;
-  if (viewer && !canSeeCode) {
-    const perms = await userPermissions(viewer.id);
-    isAdminViewer = perms.has('orders.manage');
-    if (isAdminViewer) canSeeCode = true;
-  } else if (viewer) {
-    isAdminViewer = (await userPermissions(viewer.id)).has('orders.manage');
-  }
-  if (!canSeeCode) delete out.delivery_code;
-  if (!isAdminViewer) delete out.internal_notes;
+  /* الملاحظات الداخلية للإدارة صاحبة صلاحية إدارة الطلبات فقط، ولا تظهر للعميل أو الزائر أو المطبخ أو التوصيل. */
+  if (!(viewer && (await userPermissions(viewer.id)).has('orders.manage'))) delete out.internal_notes;
   return out;
 }
 /* طلب متأخر: عمر الحالة الحالية (من آخر تحديث) تجاوز حدًا مضبوطًا من الإعدادات. */
@@ -959,7 +730,6 @@ async function whatsappMessage(o) {
   }
   L.push('المجموع الفرعي: ' + o.subtotal + ' ' + cur);
   if (o.discount) L.push('خصم الكوبون (' + o.coupon_code + '): -' + o.discount + ' ' + cur);
-  if (o.happy_discount) L.push('خصم الساعة السعيدة: -' + o.happy_discount + ' ' + cur);
   if (o.points_discount) L.push('خصم النقاط: -' + o.points_discount + ' ' + cur);
   if (o.delivery_fee) L.push('رسوم التوصيل: ' + o.delivery_fee + ' ' + cur);
   if (o.tax) L.push('الضريبة: ' + o.tax + ' ' + cur);
@@ -967,8 +737,6 @@ async function whatsappMessage(o) {
   const pm = await db.prepare('SELECT name_ar FROM payment_methods WHERE code=?').get(o.payment_method);
   L.push('طريقة الدفع: ' + (pm?.name_ar || o.payment_method));
   L.push('الإجمالي النهائي: ' + o.total + ' ' + cur);
-  if (o.wallet_used) L.push('مدفوع من محفظة العميل: ' + o.wallet_used + ' ' + cur);
-  if (o.wallet_used) L.push('المتبقي عند الاستلام/الدفع: ' + Math.max(0, round2(o.total - o.wallet_used)) + ' ' + cur);
   if (o.notes) L.push('ملاحظات: ' + o.notes);
   L.push('برجاء تأكيد استلام الطلب، شكرًا لكم.');
   return L.join('\n');
@@ -1144,7 +912,6 @@ R('GET', '/api/bootstrap', async (req, res, { send }) => {
     payment_methods: await db.prepare('SELECT id,code,name_ar,name_en,type,instructions_ar,instructions_en,fee,requires_proof FROM payment_methods WHERE is_enabled=1 ORDER BY sort').all(),
     user: await publicUser(u),
     status: await restaurantStatus(s),
-    happy_hour: happyHourInfo(s),
   });
 });
 R('POST', '/api/setup', async (req, res, { body, send }) => {
@@ -1453,7 +1220,7 @@ R('PUT', '/api/cart', async (req, res, { body, send }) => {
 });
 R('GET', '/api/account/orders', async (req, res, { send }) => {
   const u = await requireUser(req);
-  send({ orders: await Promise.all((await db.prepare('SELECT * FROM orders WHERE user_id=? ORDER BY created_at DESC LIMIT 100').all(u.id)).map(async o => await orderRow(o, true, u))) });
+  send({ orders: await Promise.all((await db.prepare('SELECT * FROM orders WHERE user_id=? ORDER BY created_at DESC LIMIT 100').all(u.id)).map(async o => await orderRow(o))) });
 });
 R('GET', '/api/account/notifications', async (req, res, { send }) => {
   const u = await requireUser(req);
@@ -1562,73 +1329,6 @@ R('GET', '/api/account/referral', async (req, res, { send }) => {
     invited, completed, transactions, points: u.points });
 });
 
-
-/* محفظة العميل وبطاقات الهدايا ووردية الموظف */
-R('GET', '/api/account/wallet', async (req, res, { send }) => {
-  const u = await requireUser(req);
-  const settings = await allSettings();
-  send({ balance: await walletBalanceOf(u.id),
-    wallet_enabled: !!num(settings.wallet_enabled, 1), gift_cards_enabled: !!num(settings.gift_cards_enabled, 1),
-    transactions: await db.prepare(`SELECT id,amount,balance_after,kind,reason,order_id,created_at
-      FROM wallet_transactions WHERE user_id=? ORDER BY created_at DESC LIMIT 100`).all(u.id) });
-});
-R('POST', '/api/account/wallet/redeem', async (req, res, { body, send }) => {
-  const u = await requireUser(req);
-  if (!rateLimit('gift-redeem:' + u.id, 20, 3600e3)) throw new ApiError(429, 'محاولات كثيرة، انتظر قليلًا');
-  const settings = await allSettings();
-  if (!num(settings.wallet_enabled, 1) || !num(settings.gift_cards_enabled, 1))
-    bad('شحن بطاقات الهدايا غير متاح حاليًا، تواصل مع المطعم');
-  const code = str(body.code, 60).toUpperCase();
-  if (!code) bad('أدخل كود بطاقة الهدية');
-  const card = await db.prepare('SELECT * FROM gift_cards WHERE code=? COLLATE NOCASE').get(code);
-  if (!card || card.status === 'disabled') bad('كود بطاقة الهدية غير صحيح أو موقوف');
-  if (card.status === 'redeemed') bad('بطاقة الهدية دي اتشحنت قبل كده');
-  if (card.expires_at && new Date(card.expires_at).getTime() < Date.now()) bad('انتهت صلاحية بطاقة الهدية');
-  const upd = await db.prepare("UPDATE gift_cards SET status='redeemed', redeemed_by=?, redeemed_at=?, updated_at=? WHERE id=? AND status='active'")
-    .run(u.id, now(), now(), card.id);
-  if (!runChanges(upd)) bad('بطاقة الهدية دي اتشحنت قبل كده');
-  const w = await applyWallet(u.id, card.amount, 'gift_card', 'شحن بطاقة هدية ' + card.code, '', card.id, '');
-  await notify(u.id, '', 'اتشحنت محفظتك', 'أضفنا ' + card.amount + ' ' + settings.currency_ar + ' من بطاقة هدية', '#/account?tab=wallet');
-  await audit(u.id, 'giftcard.redeem', 'gift_card', card.id, card.code, req.socket.remoteAddress);
-  send({ ok: true, amount: card.amount, balance: w.balance,
-    message: 'تم شحن ' + card.amount + ' ' + settings.currency_ar + ' في محفظتك' });
-});
-async function shiftSummary(userId) {
-  const open = await db.prepare('SELECT * FROM staff_shifts WHERE user_id=? AND ended_at IS NULL ORDER BY started_at DESC LIMIT 1').get(userId);
-  const rows = await db.prepare(`SELECT * FROM staff_shifts WHERE user_id=? AND started_at>=datetime('now','-30 days')
-    ORDER BY started_at DESC LIMIT 60`).all(userId);
-  const hours = rows.reduce((sum, r) => sum + Math.max(0,
-    (new Date(r.ended_at || now()).getTime() - new Date(r.started_at).getTime()) / 3600e3), 0);
-  return { open_shift: open || null, shifts: rows, hours_30d: round2(hours) };
-}
-R('GET', '/api/account/shift', async (req, res, { send }) => {
-  const u = await requireUser(req);
-  if (!await isStaff(u)) throw new ApiError(403, 'الورديات للموظفين فقط');
-  send(await shiftSummary(u.id));
-});
-R('POST', '/api/account/shift/clock-in', async (req, res, { send }) => {
-  const u = await requireUser(req);
-  if (!await isStaff(u)) throw new ApiError(403, 'الورديات للموظفين فقط');
-  if (!rateLimit('shift:' + u.id, 30, 3600e3)) throw new ApiError(429, 'محاولات كثيرة، انتظر قليلًا');
-  const open = await db.prepare('SELECT * FROM staff_shifts WHERE user_id=? AND ended_at IS NULL').get(u.id);
-  if (open) bad('عندك وردية مفتوحة أصلًا من ' + open.started_at.slice(11, 16));
-  const id = uid();
-  await db.prepare('INSERT INTO staff_shifts(id,user_id,started_at,created_at) VALUES(?,?,?,?)').run(id, u.id, now(), now());
-  await audit(u.id, 'shift.clock_in', 'shift', id, '', req.socket.remoteAddress);
-  send({ ok: true, ...(await shiftSummary(u.id)) });
-});
-R('POST', '/api/account/shift/clock-out', async (req, res, { body, send }) => {
-  const u = await requireUser(req);
-  if (!await isStaff(u)) throw new ApiError(403, 'الورديات للموظفين فقط');
-  if (!rateLimit('shift:' + u.id, 30, 3600e3)) throw new ApiError(429, 'محاولات كثيرة، انتظر قليلًا');
-  const open = await db.prepare('SELECT * FROM staff_shifts WHERE user_id=? AND ended_at IS NULL ORDER BY started_at DESC LIMIT 1').get(u.id);
-  if (!open) bad('مفيش وردية مفتوحة عشان تقفلها');
-  await db.prepare('UPDATE staff_shifts SET ended_at=?, note=?, closed_by=? WHERE id=? AND ended_at IS NULL')
-    .run(now(), str(body.note, 300), u.id, open.id);
-  await audit(u.id, 'shift.clock_out', 'shift', open.id, '', req.socket.remoteAddress);
-  send({ ok: true, ...(await shiftSummary(u.id)) });
-});
-
 /* Checkout & orders */
 async function quoteOrder(body, user) {
   const branch = await db.prepare('SELECT * FROM branches WHERE id=? AND is_active=1').get(str(body.branch_id, 80));
@@ -1647,51 +1347,26 @@ async function quoteOrder(body, user) {
   const minOrder = Math.max(num(await getSetting('min_order'), 0), branch.min_order || 0, zone?.min_order || 0);
   if (subtotal < minOrder) bad('الحد الأدنى للطلب هو ' + minOrder + ' ' + await getSetting('currency_ar'));
   const phone = cleanPhone(body.phone);
-  const settings = await allSettings();
-  let { discount, coupon } = await couponDiscount(body.coupon_code, subtotal, user?.id, phone, lines);
-  /* ساعة سعيدة: لا تجمع مع الكوبون إلا إن فعّلت الإدارة الجمع،
-     وبدون جمع يطبق الأكبر منهما فقط حتى لا يخسر العميل. */
-  const when = body.scheduled_at && !Number.isNaN(new Date(body.scheduled_at).getTime())
-    ? new Date(body.scheduled_at) : new Date();
-  const happy = happyHourInfo(settings, when);
-  let happyDiscount = happyDiscountFor(happy, subtotal);
-  if (happyDiscount > 0 && discount > 0 && !happy.stack_coupon) {
-    if (happyDiscount > discount) { discount = 0; coupon = null; }
-    else happyDiscount = 0;
-  }
-  happyDiscount = round2(Math.min(happyDiscount, Math.max(0, subtotal - discount)));
+  const { discount, coupon } = await couponDiscount(body.coupon_code, subtotal, user?.id, phone, lines);
   let pointsUsed = 0, pointsDiscount = 0;
   if (user && num(body.points_to_use) > 0) {
     pointsUsed = Math.min(Math.floor(num(body.points_to_use)), user.points);
-    pointsDiscount = round2(Math.min(pointsUsed * num(settings.point_value_egp, 1),
-      Math.max(0, subtotal - discount - happyDiscount)));
-    pointsUsed = Math.ceil(pointsDiscount / Math.max(0.01, num(settings.point_value_egp, 1)));
+    pointsDiscount = round2(Math.min(pointsUsed * num(await getSetting('point_value_egp'), 1), Math.max(0, subtotal - discount)));
+    pointsUsed = Math.ceil(pointsDiscount / Math.max(0.01, num(await getSetting('point_value_egp'), 1)));
   }
-  const tax = round2(Math.max(0, subtotal - discount - happyDiscount - pointsDiscount) * num(settings.tax_percent, 0) / 100);
+  const tax = round2((subtotal - discount - pointsDiscount) * num(await getSetting('tax_percent'), 0) / 100);
   const pm = await db.prepare('SELECT * FROM payment_methods WHERE code=? AND is_enabled=1').get(str(body.payment_method, 60));
   if (!pm) bad('طريقة الدفع غير متاحة');
   if (pm.type === 'gateway' && !capabilities().gateway)
     bad('الدفع بالبطاقة غير مفعّل بعد لعدم ربط بوابة دفع معتمدة، اختر طريقة أخرى');
   const paymentFee = round2(pm.fee || 0);
-  const total = round2(Math.max(0, subtotal - discount - happyDiscount - pointsDiscount + deliveryFee + tax + paymentFee));
-  /* محفظة العميل: جزء أو كل الإجمالي، محسوب من الرصيد الحقيقي على الخادم */
-  const walletRequested = body.use_wallet ? Number.MAX_SAFE_INTEGER : num(body.wallet_amount, 0);
-  let walletUsed = 0, walletBalance = 0;
-  if (walletRequested > 0) {
-    if (!user) bad('سجّل الدخول لاستخدام رصيد محفظتك');
-    if (!num(settings.wallet_enabled, 1)) bad('استخدام المحفظة غير متاح حاليًا');
-    walletBalance = await walletBalanceOf(user.id);
-    walletUsed = round2(Math.min(walletRequested, walletBalance, total));
-  } else if (user) walletBalance = await walletBalanceOf(user.id);
-  return { branch, fulfillment, lines, subtotal, discount, coupon, happy, happyDiscount, pointsUsed, pointsDiscount,
-    deliveryFee, tax, pm, paymentFee, total, zone, walletUsed, walletBalance, dueAmount: round2(total - walletUsed) };
+  const total = round2(subtotal - discount - pointsDiscount + deliveryFee + tax + paymentFee);
+  return { branch, fulfillment, lines, subtotal, discount, coupon, pointsUsed, pointsDiscount, deliveryFee, tax, pm, paymentFee, total, zone };
 }
 R('POST', '/api/checkout/quote', async (req, res, { body, send }) => {
   const q = await quoteOrder(body, await sessionUser(req));
-  send({ subtotal: q.subtotal, discount: q.discount, happy_discount: q.happyDiscount, happy_hour: q.happy,
-    points_discount: q.pointsDiscount, points_used: q.pointsUsed,
-    delivery_fee: q.deliveryFee, tax: q.tax, payment_fee: q.paymentFee, total: q.total,
-    wallet_used: q.walletUsed, wallet_balance: q.walletBalance, due_amount: q.dueAmount, lines: q.lines });
+  send({ subtotal: q.subtotal, discount: q.discount, points_discount: q.pointsDiscount, points_used: q.pointsUsed,
+    delivery_fee: q.deliveryFee, tax: q.tax, payment_fee: q.paymentFee, total: q.total, lines: q.lines });
 });
 R('POST', '/api/orders', async (req, res, { body, send }) => {
   if (!rateLimit('order:' + req.socket.remoteAddress, 30, 3600e3)) throw new ApiError(429, 'طلبات كثيرة في وقت قصير');
@@ -1700,7 +1375,7 @@ R('POST', '/api/orders', async (req, res, { body, send }) => {
   if (!name || phone.length < 8) bad('أدخل الاسم ورقم هاتف صحيح');
   const q = await quoteOrder(body, user);
   if (q.fulfillment === 'delivery' && !str(body.address, 500)) bad('أدخل عنوان التوصيل');
-  if (q.pm.requires_proof && q.dueAmount > 0 && !str(body.payment_proof, 200)) bad('ارفع إثبات الدفع لإتمام الطلب بهذه الطريقة');
+  if (q.pm.requires_proof && !str(body.payment_proof, 200)) bad('ارفع إثبات الدفع لإتمام الطلب بهذه الطريقة');
   const channel = body.channel === 'whatsapp' ? 'whatsapp' : 'web';
   if (channel === 'whatsapp' && !cleanPhone(await getSetting('whatsapp')))
     bad('رقم واتساب المطعم غير مضبوط بعد من لوحة الإدارة');
@@ -1711,16 +1386,13 @@ R('POST', '/api/orders', async (req, res, { body, send }) => {
   const invoiceNo = 'INV-' + stamp + '-' + code.slice(-4);
   const scheduled = body.scheduled_at ? await validateScheduled(body.scheduled_at) : null;
   await withTx(async () => {
-    const deliveryCode = q.fulfillment === 'delivery' ? makeDeliveryCode() : '';
-    const initialPayStatus = q.dueAmount <= 0 ? 'paid' : q.pm.requires_proof ? 'proof_submitted' : 'unpaid';
     await db.prepare(`INSERT INTO orders(id,code,invoice_no,user_id,branch_id,customer_name,phone,email,fulfillment,address,lat,lng,scheduled_at,channel,
-      status,payment_method,payment_status,payment_proof,subtotal,discount,coupon_code,points_used,points_discount,happy_discount,wallet_used,delivery_fee,tax,payment_fee,total,delivery_code,notes,created_at,updated_at)
-      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(id, code, invoiceNo, user?.id || null, q.branch.id, name, phone,
+      status,payment_method,payment_status,payment_proof,subtotal,discount,coupon_code,points_used,points_discount,delivery_fee,tax,payment_fee,total,notes,created_at,updated_at)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(id, code, invoiceNo, user?.id || null, q.branch.id, name, phone,
       str(body.email, 160), q.fulfillment, str(body.address, 500),
       body.lat === '' || body.lat == null ? null : num(body.lat), body.lng === '' || body.lng == null ? null : num(body.lng),
-      scheduled, channel, 'new', q.pm.code, initialPayStatus, str(body.payment_proof, 200),
-      q.subtotal, q.discount, q.coupon?.code || '', q.pointsUsed, q.pointsDiscount, q.happyDiscount, q.walletUsed,
-      q.deliveryFee, q.tax, q.paymentFee, q.total, deliveryCode,
+      scheduled, channel, 'new', q.pm.code, q.pm.requires_proof ? 'proof_submitted' : 'unpaid', str(body.payment_proof, 200),
+      q.subtotal, q.discount, q.coupon?.code || '', q.pointsUsed, q.pointsDiscount, q.deliveryFee, q.tax, q.paymentFee, q.total,
       str(body.notes, 600), now(), now());
     const insI = db.prepare('INSERT INTO order_items(id,order_id,product_id,name_ar,name_en,unit_price,qty,options,removed,notes,line_total) VALUES(?,?,?,?,?,?,?,?,?,?,?)');
     for (const l of q.lines) {
@@ -1729,13 +1401,8 @@ R('POST', '/api/orders', async (req, res, { body, send }) => {
     }
     await db.prepare('INSERT INTO order_history(id,order_id,status,note,actor_id,created_at) VALUES(?,?,?,?,?,?)')
       .run(uid(), id, 'new', channel === 'whatsapp' ? 'أُنشئ الطلب وبانتظار تأكيد المطعم بعد استلام رسالة واتساب' : 'تم استلام الطلب', user?.id || '', now());
-    await db.prepare(`INSERT INTO payments(id,order_id,method,amount,status,proof,kind,created_at,updated_at)
-      VALUES(?,?,?,?,?,?,'payment',?,?)`)
-      .run(uid(), id, q.dueAmount <= 0 && q.walletUsed > 0 ? 'wallet_balance' : q.pm.code, q.dueAmount,
-        q.dueAmount <= 0 ? 'paid' : q.pm.requires_proof ? 'proof_submitted' : 'unpaid',
-        str(body.payment_proof, 200), now(), now());
-    if (user && q.walletUsed > 0)
-      await applyWallet(user.id, -q.walletUsed, 'order', 'دفع من المحفظة لطلب ' + code, id, '', '');
+    await db.prepare('INSERT INTO payments(id,order_id,method,amount,status,proof,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)')
+      .run(uid(), id, q.pm.code, q.total, q.pm.requires_proof ? 'proof_submitted' : 'unpaid', str(body.payment_proof, 200), now(), now());
     if (q.coupon) await db.prepare('INSERT INTO coupon_usages(id,coupon_id,user_id,order_id,phone,created_at) VALUES(?,?,?,?,?,?)')
       .run(uid(), q.coupon.id, user?.id || '', id, phone, now());
     if (user && q.pointsUsed) {
@@ -1751,7 +1418,7 @@ R('POST', '/api/orders', async (req, res, { body, send }) => {
   await audit(user?.id || '', 'order.create', 'order', id, code, req.socket.remoteAddress);
   const waNumber = cleanPhone(await getSetting('whatsapp')).replace(/^\+/, '');
   send({
-    ok: true, order: await orderRow(order, true, user, { showDeliveryCode: true }),
+    ok: true, order: await orderRow(order),
     whatsapp_url: channel === 'whatsapp' && waNumber
       ? 'https://wa.me/' + waNumber + '?text=' + encodeURIComponent(await whatsappMessage(order)) : null,
     message: channel === 'whatsapp'
@@ -1765,7 +1432,7 @@ R('GET', '/api/orders/track', async (req, res, { query, send }) => {
   const user = await sessionUser(req);
   if (!o || !(o.phone === phone || (user && (o.user_id === user.id || await isStaff(user)))))
     throw new ApiError(404, 'لم نجد طلبًا بهذا الرقم ورقم الهاتف');
-  send({ order: await orderRow(o, true, user, { showDeliveryCode: true }) });
+  send({ order: await orderRow(o, true, user) });
 });
 R('POST', '/api/orders/:id/reorder', async (req, res, { params, send }) => {
   const u = await requireUser(req);
@@ -1825,15 +1492,9 @@ R('POST', '/api/payments/webhook/:provider', async (req, res, { params, body, se
   const order = await db.prepare('SELECT * FROM orders WHERE code=?').get(str(body.order_code, 40));
   if (!order) throw new ApiError(404, 'الطلب غير موجود');
   const paid = body.status === 'paid' || body.status === 'success';
-  if (paid) {
-    const due = paymentSummary(order).due_amount;
-    if (due > 0) await collectPayment(order, due, order.payment_method, str(body.reference, 120), '', 'تأكيد بوابة الدفع');
-    else await refreshOrderPayment(order.id);
-  } else if (!num(order.paid_amount)) {
-    await db.prepare("UPDATE orders SET payment_status='failed', updated_at=? WHERE id=?").run(now(), order.id);
-    await db.prepare("UPDATE payments SET status='failed', reference=?, updated_at=? WHERE order_id=? AND status IN ('unpaid','proof_submitted')")
-      .run(str(body.reference, 120), now(), order.id);
-  }
+  await db.prepare('UPDATE orders SET payment_status=?, updated_at=? WHERE id=?').run(paid ? 'paid' : 'failed', now(), order.id);
+  await db.prepare('UPDATE payments SET status=?, reference=?, updated_at=? WHERE order_id=?')
+    .run(paid ? 'paid' : 'failed', str(body.reference, 120), now(), order.id);
   await audit('', 'payment.webhook', 'order', order.id, params.provider + ':' + body.status, req.socket.remoteAddress);
   send({ ok: true });
 });
@@ -1909,16 +1570,7 @@ R('GET', '/api/admin/dashboard', async (req, res, { send }) => {
       low_stock: (await db.prepare('SELECT COUNT(*) c FROM products WHERE track_stock=1 AND stock<=? AND stock>0 AND is_available=1')
         .get(Math.max(0, Math.floor(num(await getSetting('low_stock_threshold'), 5))))).c,
       out_of_stock: (await one('SELECT COUNT(*) c FROM products WHERE track_stock=1 AND stock<=0 AND is_available=1')).c,
-      abandoned_carts: dashPerms.has('abandoned.view') ? (await abandonedCarts()).length : 0,
-      partially_paid: dashPerms.has('payments.view')
-        ? (await one("SELECT COUNT(*) c FROM orders WHERE payment_status IN ('partially_paid','partially_refunded') AND status<>'cancelled'")).c : 0,
     },
-    wallet_liability: dashPerms.has('wallet.view')
-      ? round2((await one('SELECT COALESCE(SUM(wallet_balance),0) s FROM users WHERE deleted_at IS NULL')).s) : null,
-    gift_cards_active: dashPerms.has('giftcards.view')
-      ? (await one("SELECT COUNT(*) c FROM gift_cards WHERE status='active'")).c : null,
-    present_staff: dashPerms.has('shifts.view')
-      ? (await one('SELECT COUNT(*) c FROM staff_shifts WHERE ended_at IS NULL')).c : null,
     daily_goal: dailyGoalValue > 0 ? { goal: dailyGoalValue, today: round2(today.s), percent: Math.min(100, Math.round(today.s / dailyGoalValue * 100)) } : null,
     recent_activity: dashPerms.has('audit.view')
       ? await db.prepare(`SELECT a.action,a.entity,a.details,a.created_at,u.name user_name FROM audit_logs a
@@ -1954,11 +1606,6 @@ R('GET', '/api/admin/live', async (req, res, { send }) => {
     late_orders: scope && perms.has('orders.view')
       ? (await db.prepare("SELECT * FROM orders WHERE status IN ('new','confirmed','preparing')").all())
           .filter(o => lateInfo(o, liveSettings).is_late).length : 0,
-    abandoned_carts: perms.has('abandoned.view') ? (await abandonedCarts()).length : 0,
-    partially_paid: perms.has('payments.view')
-      ? (await db.prepare("SELECT COUNT(*) c FROM orders WHERE payment_status IN ('partially_paid','partially_refunded') AND status<>'cancelled'").get()).c : 0,
-    present_staff: perms.has('shifts.view')
-      ? (await db.prepare('SELECT COUNT(*) c FROM staff_shifts WHERE ended_at IS NULL').get()).c : 0,
     server_time: now(),
   });
 });
@@ -1967,10 +1614,10 @@ R('GET', '/api/admin/search', async (req, res, { query, send }) => {
   const user = await requireUser(req);
   if (!rateLimit('admin-search:' + user.id, 120, 60e3)) throw new ApiError(429, 'عمليات بحث كثيرة، انتظر قليلًا');
   const q = str(query.q, 80).toLowerCase();
-  if (q.length < 2) return send({ orders: [], products: [], customers: [], reservations: [], catering: [], gift_cards: [], abandoned_carts: [] });
+  if (q.length < 2) return send({ orders: [], products: [], customers: [], reservations: [], catering: [] });
   const perms = await userPermissions(user.id);
   const scope = await scopedOrderFilter(user);
-  let orders = [], products = [], customers = [], reservations = [], catering = [], giftCards = [], abandoned = [];
+  let orders = [], products = [], customers = [], reservations = [], catering = [];
   if (scope) {
     orders = (await db.prepare('SELECT id, code, customer_name, phone, status, total, created_at FROM orders WHERE ' + scope.where +
       ' ORDER BY created_at DESC LIMIT 300').all(...scope.args))
@@ -1994,18 +1641,9 @@ R('GET', '/api/admin/search', async (req, res, { query, send }) => {
     catering = (await db.prepare('SELECT id, code, customer_name, phone, status, guests, event_date FROM catering_requests ORDER BY created_at DESC LIMIT 300').all())
       .filter(c => (c.code + ' ' + c.customer_name + ' ' + c.phone).toLowerCase().includes(q)).slice(0, 8);
   }
-  if (perms.has('giftcards.view')) {
-    giftCards = (await db.prepare('SELECT id, code, amount, status, expires_at, created_at FROM gift_cards ORDER BY created_at DESC LIMIT 500').all())
-      .filter(g => g.code.toLowerCase().includes(q)).slice(0, 8);
-  }
-  if (perms.has('abandoned.view')) {
-    abandoned = (await abandonedCarts())
-      .filter(c => (c.name + ' ' + (c.phone || '') + ' ' + (c.email || '')).toLowerCase().includes(q)).slice(0, 8);
-  }
-  if (!scope && !perms.has('products.view') && !perms.has('customers.view') && !perms.has('reservations.view')
-      && !perms.has('catering.view') && !perms.has('giftcards.view') && !perms.has('abandoned.view'))
+  if (!scope && !perms.has('products.view') && !perms.has('customers.view') && !perms.has('reservations.view') && !perms.has('catering.view'))
     throw new ApiError(403, 'ليس لديك صلاحية البحث في لوحة الإدارة');
-  send({ orders, products, customers, reservations, catering, gift_cards: giftCards, abandoned_carts: abandoned });
+  send({ orders, products, customers, reservations, catering });
 });
 R('GET', '/api/admin/orders', async (req, res, { query, send }) => {
   const user = await requireUser(req);
@@ -2019,7 +1657,7 @@ R('GET', '/api/admin/orders', async (req, res, { query, send }) => {
   if (query.branch) rows = rows.filter(o => o.branch_id === query.branch);
   if (query.filter === 'late') { const st = await allSettings(); rows = rows.filter(o => lateInfo(o, st).is_late); }
   if (query.filter === 'today') rows = rows.filter(o => o.created_at.slice(0, 10) === new Date().toISOString().slice(0, 10));
-  if (query.filter === 'payment_pending') rows = rows.filter(o => ['proof_submitted', 'partially_paid', 'partially_refunded'].includes(o.payment_status));
+  if (query.filter === 'payment_pending') rows = rows.filter(o => o.payment_status === 'proof_submitted');
   send({ orders: await Promise.all(rows.map(async o => await orderRow(o, true, user))) });
 });
 R('GET', '/api/admin/orders/:id', async (req, res, { params, send }) => {
@@ -2045,17 +1683,6 @@ R('PATCH', '/api/admin/orders/:id', async (req, res, { params, body, send }) => 
       throw new ApiError(403, 'يمكنك تحديث طلبات التوصيل المسندة إليك فقط');
     if (!perms.has('orders.manage') && !kitchenOnly && !deliveryOnly) throw new ApiError(403, 'ليس لديك صلاحية تغيير حالة الطلب');
     if (o.status === 'delivered' || o.status === 'cancelled') bad('هذا الطلب منتهٍ ولا يمكن تغيير حالته');
-    if (body.status === 'delivered' && o.fulfillment === 'delivery' && o.delivery_code && !o.delivery_code_used_at) {
-      const codeOk = str(body.delivery_code, 10) === String(o.delivery_code);
-      if (!codeOk) {
-        if (deliveryOnly || !perms.has('orders.manage'))
-          bad('رمز التسليم غير صحيح، اطلب الرمز المكوّن من 4 أرقام من العميل');
-        if (!body.delivery_override || !str(body.note, 300))
-          bad('أدخل رمز التسليم، أو فعّل تجاوز الإدارة واكتب سببه في الملاحظة');
-        await audit(user.id, 'order.delivery_override', 'order', o.id, str(body.note, 300), req.socket.remoteAddress);
-      }
-      sets.push('delivery_code_used_at=?'); args.push(now());
-    }
     if (body.status === 'cancelled') {
       if (!str(body.cancel_reason, 300)) bad('اكتب سبب الإلغاء');
       sets.push('cancel_reason=?'); args.push(str(body.cancel_reason, 300));
@@ -2067,14 +1694,6 @@ R('PATCH', '/api/admin/orders/:id', async (req, res, { params, body, send }) => 
         await db.prepare('UPDATE users SET points=points+? WHERE id=?').run(o.points_used, o.user_id);
         await db.prepare('INSERT INTO loyalty_transactions(id,user_id,order_id,points,reason,created_at) VALUES(?,?,?,?,?,?)')
           .run(uid(), o.user_id, o.id, o.points_used, 'إرجاع نقاط طلب ملغي ' + o.code, now());
-      }
-      if (o.user_id && num(o.wallet_used) > 0) {
-        const already = await db.prepare("SELECT 1 FROM wallet_transactions WHERE order_id=? AND kind='order_cancel_refund'").get(o.id);
-        if (!already) {
-          await applyWallet(o.user_id, num(o.wallet_used), 'order_cancel_refund',
-            'إرجاع محفظة طلب ملغي ' + o.code, o.id, '', user.id);
-          await notify(o.user_id, '', 'رجع رصيد محفظتك', 'أرجعنا ' + o.wallet_used + ' لمحفظتك بعد إلغاء طلب ' + o.code, '#/account?tab=wallet');
-        }
       }
       if (o.coupon_code) await db.prepare('DELETE FROM coupon_usages WHERE order_id=?').run(o.id);
     }
@@ -2104,57 +1723,28 @@ R('PATCH', '/api/admin/orders/:id', async (req, res, { params, body, send }) => 
           }
         }
       }
-      if (o.payment_method.startsWith('cash')) {
-        const due = paymentSummary(o).due_amount;
-        if (due > 0) await collectPayment(o, due, o.payment_method, '', user.id, 'تحصيل نقدي عند التسليم');
-      }
+      if (o.payment_method.startsWith('cash')) { sets.push("payment_status='paid'"); }
     }
     sets.push('status=?'); args.push(body.status);
     await db.prepare('INSERT INTO order_history(id,order_id,status,note,actor_id,created_at) VALUES(?,?,?,?,?,?)')
       .run(uid(), o.id, body.status, str(body.note, 300), user.id, now());
-    if (o.user_id) await notify(o.user_id, '', 'تحديث طلبك ' + o.code,
-      body.status === 'out_for_delivery' && o.delivery_code
-        ? 'طلبك خرج للتوصيل. رمز التسليم: ' + o.delivery_code + ' — اديه لموظف التوصيل عند الاستلام'
-        : 'الحالة الآن: ' + STATUS_AR[body.status], '#/track?code=' + o.code);
+    if (o.user_id) await notify(o.user_id, '', 'تحديث طلبك ' + o.code, 'الحالة الآن: ' + STATUS_AR[body.status], '#/track?code=' + o.code);
     if (body.status === 'cancelled') await notifyStaff('أُلغي طلب ' + o.code, str(body.cancel_reason, 300), '#/admin/orders');
   }
   if (body.assigned_to !== undefined) {
     if (!perms.has('orders.assign')) throw new ApiError(403, 'ليس لديك صلاحية إسناد الطلبات');
-    const assigneeId = str(body.assigned_to, 80);
-    if (assigneeId) {
-      const assignee = await db.prepare('SELECT * FROM users WHERE id=? AND deleted_at IS NULL AND is_active=1').get(assigneeId);
-      if (!assignee || !await isStaff(assignee)) bad('اختر موظفًا صحيحًا للإسناد');
-      if (o.fulfillment === 'delivery') {
-        const aPerms = await userPermissions(assigneeId);
-        if (!aPerms.has('delivery.view') && !aPerms.has('delivery.update') && !aPerms.has('orders.manage'))
-          bad('موظف التوصيل لازم يكون عنده صلاحية التوصيل');
-        if (!o.delivery_code) { sets.push('delivery_code=?'); args.push(makeDeliveryCode()); }
-      }
-      await notify(assigneeId, '', 'أُسند إليك طلب ' + o.code, o.customer_name + ' — ' + o.address, '#/admin/delivery');
-      if (o.user_id) await notify(o.user_id, '', 'طلبك ' + o.code + ' مع موظف التوصيل',
-        assignee.name + ' هيوصّل طلبك' + (o.delivery_code ? '، ورمز التسليم في صفحة تتبع الطلب' : ''), '#/track?code=' + o.code);
-    }
-    sets.push('assigned_to=?'); args.push(assigneeId);
+    sets.push('assigned_to=?'); args.push(str(body.assigned_to, 80));
+    if (body.assigned_to) await notify(str(body.assigned_to, 80), '', 'أُسند إليك طلب ' + o.code, o.customer_name + ' — ' + o.address, '#/admin/orders');
   }
   if (body.internal_notes !== undefined) {
     if (!perms.has('orders.manage')) throw new ApiError(403, 'ليس لديك صلاحية الملاحظات الداخلية');
     sets.push('internal_notes=?'); args.push(str(body.internal_notes, 1000));
   }
-  if (body.payment_status !== undefined && body.payment_status !== o.payment_status) {
+  if (body.payment_status !== undefined) {
     if (!perms.has('payments.manage')) throw new ApiError(403, 'ليس لديك صلاحية إدارة المدفوعات');
-    if (!['unpaid', 'proof_submitted', 'paid', 'failed'].includes(body.payment_status))
-      bad('الاسترداد يتم من زر الاسترداد في تفاصيل الطلب حتى يُسجل بمبلغ وسبب');
-    if (body.payment_status === 'paid') {
-      const due = paymentSummary(o).due_amount;
-      if (due > 0) await collectPayment(o, due, o.payment_method, '', user.id, 'تأكيد دفع كامل من الإدارة');
-      else await refreshOrderPayment(o.id);
-    } else {
-      if (num(o.paid_amount) > 0 || num(o.refunded_amount) > 0)
-        bad('في دفعات مسجلة على الطلب، عالجها بالاسترداد لا بتغيير الحالة يدويًا');
-      sets.push('payment_status=?'); args.push(body.payment_status);
-      await db.prepare("UPDATE payments SET status=?, updated_at=? WHERE order_id=? AND status IN ('unpaid','proof_submitted','failed')")
-        .run(body.payment_status, now(), o.id);
-    }
+    if (!['unpaid', 'proof_submitted', 'paid', 'failed', 'refunded'].includes(body.payment_status)) bad('حالة دفع غير صالحة');
+    sets.push('payment_status=?'); args.push(body.payment_status);
+    await db.prepare('UPDATE payments SET status=?, updated_at=? WHERE order_id=?').run(body.payment_status, now(), o.id);
   }
   if (sets.length) {
     await db.prepare('UPDATE orders SET ' + sets.join(',') + ', updated_at=? WHERE id=?').run(...args, now(), o.id);
@@ -2182,180 +1772,6 @@ R('POST', '/api/admin/orders/bulk', async (req, res, { body, send }) => {
   await audit(user.id, 'orders.bulk_confirm', 'order', '', updated + ' طلب', req.socket.remoteAddress);
   send({ ok: true, updated, skipped });
 });
-
-/* دفعات جزئية واسترداد ومحفظة وبطاقات هدايا وسلال متروكة وورديات */
-R('POST', '/api/admin/orders/:id/payments', async (req, res, { params, body, send }) => {
-  const user = await requirePerm(req, 'payments.manage');
-  if (!rateLimit('order-payment:' + user.id, 120, 60e3)) throw new ApiError(429, 'عمليات كثيرة، انتظر لحظة');
-  const o = await db.prepare('SELECT * FROM orders WHERE id=?').get(params.id);
-  if (!o) throw new ApiError(404, 'الطلب غير موجود');
-  if (o.status === 'cancelled') bad('لا يمكن تسجيل دفعة على طلب ملغي، استخدم الاسترداد إن كان مدفوعًا');
-  const method = str(body.method || o.payment_method, 60);
-  const known = await db.prepare('SELECT code FROM payment_methods WHERE code=?').get(method);
-  if (!known && !['cash', 'manual', 'wallet_balance'].includes(method)) bad('طريقة دفع غير معروفة');
-  const updated = await collectPayment(o, num(body.amount), method, str(body.reference, 120), user.id, str(body.reason, 300));
-  await audit(user.id, 'order.payment', 'order', o.id, method + ':' + round2(num(body.amount)), req.socket.remoteAddress);
-  if (o.user_id) await notify(o.user_id, '', 'اتسجلت دفعة على طلبك ' + o.code,
-    'المتبقي الآن: ' + paymentSummary(updated).due_amount, '#/track?code=' + o.code);
-  send({ ok: true, order: await orderRow(updated, true, user) });
-});
-R('POST', '/api/admin/orders/:id/refund', async (req, res, { params, body, send }) => {
-  const user = await requirePerm(req, 'payments.refund');
-  if (!rateLimit('order-refund:' + user.id, 60, 60e3)) throw new ApiError(429, 'عمليات كثيرة، انتظر لحظة');
-  const o = await db.prepare('SELECT * FROM orders WHERE id=?').get(params.id);
-  if (!o) throw new ApiError(404, 'الطلب غير موجود');
-  const { order, wallet } = await refundPayment(o, num(body.amount), str(body.reason, 300), !!body.to_wallet, user.id);
-  await audit(user.id, 'order.refund', 'order', o.id,
-    round2(num(body.amount)) + (body.to_wallet ? ' إلى المحفظة' : ' خارجيًا') + ' — ' + str(body.reason, 200),
-    req.socket.remoteAddress);
-  if (o.user_id) await notify(o.user_id, '', 'استرداد لطلبك ' + o.code,
-    'استردينا ' + round2(num(body.amount)) + (body.to_wallet ? ' إلى محفظتك' : '') + ' — ' + str(body.reason, 200),
-    body.to_wallet ? '#/account?tab=wallet' : '#/track?code=' + o.code);
-  send({ ok: true, order: await orderRow(order, true, user), wallet_balance: wallet?.balance ?? null });
-});
-R('GET', '/api/admin/wallet', async (req, res, { query, send }) => {
-  await requirePerm(req, 'wallet.view');
-  const q = str(query.q, 80).toLowerCase();
-  let customers = await db.prepare(`SELECT u.id,u.name,u.email,u.phone,u.wallet_balance,u.points FROM users u
-    JOIN user_roles ur ON ur.user_id=u.id JOIN roles r ON r.id=ur.role_id
-    WHERE r.slug='customer' AND u.deleted_at IS NULL ORDER BY u.wallet_balance DESC, u.created_at DESC LIMIT 500`).all();
-  if (q) customers = customers.filter(u => (u.name + ' ' + (u.email || '') + ' ' + (u.phone || '')).toLowerCase().includes(q));
-  const liability = round2((await db.prepare(
-    'SELECT COALESCE(SUM(wallet_balance),0) s FROM users WHERE deleted_at IS NULL').get()).s);
-  send({ liability, customers_with_balance: customers.filter(u => num(u.wallet_balance) > 0).length,
-    customers: customers.slice(0, 200).map(u => ({ ...u, wallet_balance: round2(u.wallet_balance || 0) })),
-    transactions: await db.prepare(`SELECT w.*, u.name user_name, u.phone user_phone FROM wallet_transactions w
-      LEFT JOIN users u ON u.id=w.user_id ORDER BY w.created_at DESC LIMIT 100`).all() });
-});
-R('POST', '/api/admin/wallet/adjust', async (req, res, { body, send }) => {
-  const actor = await requirePerm(req, 'wallet.manage');
-  if (!rateLimit('wallet-adjust:' + actor.id, 60, 60e3)) throw new ApiError(429, 'عمليات كثيرة، انتظر لحظة');
-  const target = await db.prepare('SELECT * FROM users WHERE id=? AND deleted_at IS NULL').get(str(body.user_id, 80));
-  if (!target) throw new ApiError(404, 'العميل غير موجود');
-  const amount = round2(num(body.amount));
-  if (!amount || Math.abs(amount) > 100000) bad('قيمة الشحن أو الخصم غير صالحة');
-  if (!str(body.reason, 300)) bad('اكتب سبب الشحن أو الخصم');
-  const w = await applyWallet(target.id, amount, amount > 0 ? 'admin_credit' : 'admin_debit',
-    str(body.reason, 300), '', '', actor.id);
-  await audit(actor.id, 'wallet.adjust', 'user', target.id, amount + ' — ' + str(body.reason, 200), req.socket.remoteAddress);
-  await notify(target.id, '', amount > 0 ? 'اتشحنت محفظتك' : 'اتعدل رصيد محفظتك',
-    (amount > 0 ? '+' : '') + amount + ' — ' + str(body.reason, 200) + '. رصيدك الآن ' + w.balance, '#/account?tab=wallet');
-  send({ ok: true, balance: w.balance });
-});
-function giftCardRow(g) {
-  const expired = g.expires_at && new Date(g.expires_at).getTime() < Date.now();
-  return { ...g, display_status: g.status === 'active' && expired ? 'expired' : g.status };
-}
-R('GET', '/api/admin/gift-cards', async (req, res, { query, send }) => {
-  await requirePerm(req, 'giftcards.view');
-  let rows = await db.prepare(`SELECT g.*, u.name redeemed_name, c.name created_name FROM gift_cards g
-    LEFT JOIN users u ON u.id=g.redeemed_by LEFT JOIN users c ON c.id=g.created_by
-    ORDER BY g.created_at DESC LIMIT 500`).all();
-  rows = rows.map(giftCardRow);
-  if (query.status) rows = rows.filter(g => g.display_status === query.status);
-  if (query.q) { const t = String(query.q).toLowerCase(); rows = rows.filter(g => g.code.toLowerCase().includes(t)); }
-  const active = rows.filter(g => g.display_status === 'active');
-  send({ gift_cards: rows, summary: { active_count: active.length,
-    active_value: round2(active.reduce((sum, g) => sum + num(g.amount), 0)),
-    redeemed_count: rows.filter(g => g.status === 'redeemed').length } });
-});
-R('POST', '/api/admin/gift-cards', async (req, res, { body, send }) => {
-  const actor = await requirePerm(req, 'giftcards.manage');
-  if (!rateLimit('gift-create:' + actor.id, 60, 60e3)) throw new ApiError(429, 'عمليات كثيرة، انتظر لحظة');
-  const amount = round2(num(body.amount));
-  if (!(amount > 0 && amount <= 100000)) bad('قيمة بطاقة الهدية غير صالحة');
-  let expires = null;
-  if (body.expires_at) {
-    const d = new Date(body.expires_at);
-    if (Number.isNaN(d.getTime()) || d.getTime() < Date.now()) bad('تاريخ انتهاء البطاقة غير صالح');
-    expires = d.toISOString();
-  }
-  let code = str(body.code, 40).toUpperCase().replace(/[^A-Z0-9-]/g, '');
-  if (code) {
-    if (code.length < 6) bad('كود البطاقة قصير جدًا');
-    if (await db.prepare('SELECT 1 FROM gift_cards WHERE code=? COLLATE NOCASE').get(code)) bad('الكود مستخدم من قبل');
-  } else {
-    const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-    do {
-      const part = () => Array.from({ length: 4 }, () => chars[crypto.randomInt(chars.length)]).join('');
-      code = 'GIFT-' + part() + '-' + part();
-    } while (await db.prepare('SELECT 1 FROM gift_cards WHERE code=?').get(code));
-  }
-  const id = uid();
-  await db.prepare(`INSERT INTO gift_cards(id,code,amount,status,expires_at,created_by,note,created_at,updated_at)
-    VALUES(?,?,?,'active',?,?,?,?,?)`).run(id, code, amount, expires, actor.id, str(body.note, 300), now(), now());
-  await audit(actor.id, 'giftcard.create', 'gift_card', id, code + ':' + amount, req.socket.remoteAddress);
-  send({ ok: true, gift_card: giftCardRow(await db.prepare('SELECT * FROM gift_cards WHERE id=?').get(id)) });
-});
-R('PATCH', '/api/admin/gift-cards/:id', async (req, res, { params, body, send }) => {
-  const actor = await requirePerm(req, 'giftcards.manage');
-  const g = await db.prepare('SELECT * FROM gift_cards WHERE id=?').get(params.id);
-  if (!g) throw new ApiError(404, 'بطاقة الهدية غير موجودة');
-  if (g.status === 'redeemed') bad('بطاقة اتشحنت خلاص ولا يمكن تغيير حالتها');
-  if (!['active', 'disabled'].includes(body.status)) bad('حالة بطاقة غير صالحة');
-  await db.prepare('UPDATE gift_cards SET status=?, updated_at=? WHERE id=?').run(body.status, now(), g.id);
-  await audit(actor.id, 'giftcard.update', 'gift_card', g.id, body.status, req.socket.remoteAddress);
-  send({ ok: true, gift_card: giftCardRow(await db.prepare('SELECT * FROM gift_cards WHERE id=?').get(g.id)) });
-});
-R('GET', '/api/admin/abandoned-carts', async (req, res, { send }) => {
-  await requirePerm(req, 'abandoned.view');
-  const carts = await abandonedCarts();
-  send({ carts, count: carts.length, total_value: round2(carts.reduce((sum, c) => sum + c.total, 0)),
-    threshold_hours: Math.max(0, num(await getSetting('abandoned_cart_hours'), 2)) });
-});
-R('POST', '/api/admin/abandoned-carts/:userId/contacted', async (req, res, { params, send }) => {
-  const actor = await requirePerm(req, 'abandoned.manage');
-  const cart = await db.prepare('SELECT * FROM carts WHERE user_id=?').get(params.userId);
-  if (!cart) throw new ApiError(404, 'السلة غير موجودة');
-  await db.prepare('UPDATE carts SET contacted_at=?, contacted_by=? WHERE user_id=?').run(now(), actor.id, params.userId);
-  await audit(actor.id, 'abandoned.contacted', 'cart', params.userId, '', req.socket.remoteAddress);
-  send({ ok: true });
-});
-function shiftRow(r) {
-  const end = r.ended_at || now();
-  return { ...r, hours: round2(Math.max(0, (new Date(end).getTime() - new Date(r.started_at).getTime()) / 3600e3)),
-    is_open: !r.ended_at };
-}
-R('GET', '/api/admin/shifts', async (req, res, { query, send }) => {
-  await requirePerm(req, 'shifts.view');
-  const from = str(query.from, 20) || new Date(Date.now() - 29 * 86400e3).toISOString().slice(0, 10);
-  const to = (str(query.to, 20) || new Date().toISOString().slice(0, 10)) + 'T23:59:59';
-  const rows = (await db.prepare(`SELECT s.*, u.name user_name, u.email user_email FROM staff_shifts s
-    LEFT JOIN users u ON u.id=s.user_id WHERE s.started_at>=? AND s.started_at<=?
-    ORDER BY s.started_at DESC LIMIT 1000`).all(from, to)).map(shiftRow);
-  const present = (await db.prepare(`SELECT s.*, u.name user_name FROM staff_shifts s
-    LEFT JOIN users u ON u.id=s.user_id WHERE s.ended_at IS NULL ORDER BY s.started_at`).all()).map(shiftRow);
-  const totalsMap = {};
-  for (const r of rows) {
-    totalsMap[r.user_id] = totalsMap[r.user_id] || { user_id: r.user_id, user_name: r.user_name, shifts: 0, hours: 0 };
-    totalsMap[r.user_id].shifts++; totalsMap[r.user_id].hours = round2(totalsMap[r.user_id].hours + r.hours);
-  }
-  send({ from, to: to.slice(0, 10), present, shifts: rows, totals: Object.values(totalsMap).sort((a, b) => b.hours - a.hours) });
-});
-R('GET', '/api/admin/shifts/export', async (req, res, { query }) => {
-  await requirePerm(req, 'shifts.view');
-  const from = str(query.from, 20) || '2000-01-01';
-  const to = (str(query.to, 20) || '2999-12-31') + 'T23:59:59';
-  const rows = (await db.prepare(`SELECT s.*, u.name user_name FROM staff_shifts s LEFT JOIN users u ON u.id=s.user_id
-    WHERE s.started_at>=? AND s.started_at<=? ORDER BY s.started_at DESC`).all(from, to)).map(shiftRow);
-  const csv = '﻿' + [['الموظف', 'بداية الوردية', 'نهاية الوردية', 'الساعات', 'ملاحظة'],
-    ...rows.map(r => [r.user_name || '', r.started_at, r.ended_at || 'مفتوحة', r.hours, r.note || ''])]
-    .map(r => r.map(csvEscape).join(',')).join('\n');
-  res.writeHead(200, { 'Content-Type': 'text/csv; charset=utf-8',
-    'Content-Disposition': 'attachment; filename="shifts.csv"' });
-  res.end(csv);
-});
-R('POST', '/api/admin/shifts/:id/close', async (req, res, { params, body, send }) => {
-  const actor = await requirePerm(req, 'shifts.manage');
-  const shift = await db.prepare('SELECT * FROM staff_shifts WHERE id=?').get(params.id);
-  if (!shift) throw new ApiError(404, 'الوردية غير موجودة');
-  if (shift.ended_at) bad('الوردية مقفولة أصلًا');
-  await db.prepare('UPDATE staff_shifts SET ended_at=?, note=?, closed_by=? WHERE id=? AND ended_at IS NULL')
-    .run(now(), str(body.note, 300) || 'أُغلقت من الإدارة', actor.id, shift.id);
-  await audit(actor.id, 'shift.admin_close', 'shift', shift.id, shift.user_id, req.socket.remoteAddress);
-  send({ ok: true });
-});
-
 R('GET', '/api/admin/reservations', async (req, res, { query, send }) => {
   await requirePerm(req, 'reservations.view');
   let rows = await db.prepare('SELECT * FROM reservations ORDER BY reserved_at ASC, created_at DESC LIMIT 500').all();
@@ -2597,7 +2013,7 @@ async function customerRows(segment) {
   const out = await Promise.all(rows.map(async u => {
     const agg = await db.prepare(`SELECT COUNT(*) c, COALESCE(SUM(total),0) s, MAX(created_at) last_at
       FROM orders WHERE user_id=? AND status<>'cancelled'`).get(u.id);
-    return { ...await publicUser(u), admin_notes: u.admin_notes, tags: u.tags || '', wallet_balance: round2(u.wallet_balance || 0),
+    return { ...await publicUser(u), admin_notes: u.admin_notes, tags: u.tags || '',
       orders_count: agg.c, total_spent: round2(agg.s), last_order_at: agg.last_at || null,
       addresses: await db.prepare('SELECT * FROM addresses WHERE user_id=?').all(u.id) };
   }));
@@ -2609,22 +2025,17 @@ async function customerRows(segment) {
   return out;
 }
 R('GET', '/api/admin/customers', async (req, res, { query, send }) => {
-  await requirePerm(req, 'customers.view');
+  const viewer = await requirePerm(req, 'customers.view');
   let customers = await customerRows(str(query.segment, 20));
   if (query.q) { const t = String(query.q).toLowerCase();
     customers = customers.filter(u => (u.name + ' ' + (u.email || '') + ' ' + (u.phone || '') + ' ' + (u.tags || '')).toLowerCase().includes(t)); }
   send({ customers });
 });
 R('GET', '/api/admin/customers/:id', async (req, res, { params, send }) => {
-  await requirePerm(req, 'customers.view');
+  const viewer = await requirePerm(req, 'customers.view');
   const u = await db.prepare('SELECT * FROM users WHERE id=?').get(params.id);
   if (!u) throw new ApiError(404, 'العميل غير موجود');
-  const viewer = await sessionUser(req);
-  const viewerPerms = viewer ? await userPermissions(viewer.id) : new Set();
   send({ customer: { ...await publicUser(u), admin_notes: u.admin_notes, tags: u.tags || '',
-    wallet_balance: round2(u.wallet_balance || 0),
-    wallet_transactions: viewerPerms.has('wallet.view')
-      ? await db.prepare('SELECT * FROM wallet_transactions WHERE user_id=? ORDER BY created_at DESC LIMIT 50').all(u.id) : [],
     addresses: await db.prepare('SELECT * FROM addresses WHERE user_id=?').all(u.id),
     orders: await Promise.all((await db.prepare('SELECT * FROM orders WHERE user_id=? ORDER BY created_at DESC').all(u.id)).map(async o => await orderRow(o, false, viewer))) } });
 });
@@ -2649,8 +2060,7 @@ R('GET', '/api/admin/staff', async (req, res, { send }) => {
     WHERE r.slug<>'customer' AND u.deleted_at IS NULL ORDER BY u.created_at`).all();
   send({ staff: await Promise.all(rows.map(async u => ({ ...await publicUser(u),
     activity_count: (await db.prepare('SELECT COUNT(*) c FROM audit_logs WHERE user_id=?').get(u.id)).c,
-    handled_orders: (await db.prepare('SELECT COUNT(DISTINCT order_id) c FROM order_history WHERE actor_id=?').get(u.id)).c,
-    open_shift: await db.prepare('SELECT * FROM staff_shifts WHERE user_id=? AND ended_at IS NULL ORDER BY started_at DESC LIMIT 1').get(u.id) || null }))) });
+    handled_orders: (await db.prepare('SELECT COUNT(DISTINCT order_id) c FROM order_history WHERE actor_id=?').get(u.id)).c }))) });
 });
 R('POST', '/api/admin/staff', async (req, res, { body, send }) => {
   const actor = await requirePerm(req, 'staff.manage');
@@ -2829,25 +2239,6 @@ R('GET', '/api/admin/reports', async (req, res, { query, send }) => {
     WHERE referred_by<>'' AND created_at>=? AND created_at<=? AND deleted_at IS NULL`).get(from, to);
   const referralPointsAgg = await db.prepare(`SELECT COALESCE(SUM(points),0) points FROM loyalty_transactions
     WHERE reason LIKE '%إحالة%' AND created_at>=? AND created_at<=?`).get(from, to);
-  const walletAgg = await db.prepare(`SELECT
-    COALESCE(SUM(CASE WHEN amount>0 THEN amount ELSE 0 END),0) credited,
-    COALESCE(SUM(CASE WHEN amount<0 THEN -amount ELSE 0 END),0) debited
-    FROM wallet_transactions WHERE created_at>=? AND created_at<=?`).get(from, to);
-  const walletLiability = round2((await db.prepare(
-    'SELECT COALESCE(SUM(wallet_balance),0) s FROM users WHERE deleted_at IS NULL').get()).s);
-  const giftAgg = await db.prepare(`SELECT COUNT(*) issued,
-    COALESCE(SUM(CASE WHEN status='redeemed' THEN 1 ELSE 0 END),0) redeemed,
-    COALESCE(SUM(CASE WHEN status='active' THEN 1 ELSE 0 END),0) active_count,
-    COALESCE(SUM(CASE WHEN status='active' THEN amount ELSE 0 END),0) active_value
-    FROM gift_cards`).get();
-  const payAgg = await db.prepare(`SELECT
-    COALESCE(SUM(CASE WHEN kind='payment' AND status='paid' THEN amount ELSE 0 END),0) collected,
-    COALESCE(SUM(CASE WHEN kind='refund' AND status='paid' THEN amount ELSE 0 END),0) refunded
-    FROM payments WHERE created_at>=? AND created_at<=?`).get(from, to);
-  const shiftRows = await db.prepare(
-    'SELECT * FROM staff_shifts WHERE started_at>=? AND started_at<=?').all(from, to);
-  const shiftHours = round2(shiftRows.reduce((sum, r) => sum + Math.max(0,
-    (new Date(r.ended_at || now()).getTime() - new Date(r.started_at).getTime()) / 3600e3), 0));
   const group = (arr, key) => { const m = {}; for (const x of arr) { const k = x[key] || '—'; m[k] = m[k] || { key: k, orders: 0, total: 0 }; m[k].orders++; m[k].total += x.total; } return Object.values(m); };
   const prodMap = {};
   for (const i of items) { prodMap[i.product_id] = prodMap[i.product_id] || { name_ar: i.name_ar, name_en: i.name_en, qty: 0, revenue: 0 }; prodMap[i.product_id].qty += i.qty; prodMap[i.product_id].revenue += i.line_total; }
@@ -2857,11 +2248,7 @@ R('GET', '/api/admin/reports', async (req, res, { query, send }) => {
     from, to: to.slice(0, 10),
     summary: { revenue: round2(revenue), orders: valid.length, cancelled: orders.length - valid.length,
       avg_order: valid.length ? round2(revenue / valid.length) : 0,
-      discounts: round2(valid.reduce((s, o) => s + o.discount + o.points_discount + num(o.happy_discount), 0)),
-      happy_discounts: round2(valid.reduce((s, o) => s + num(o.happy_discount), 0)),
-      wallet_used: round2(valid.reduce((s, o) => s + num(o.wallet_used), 0)),
-      refunds: round2(payAgg.refunded), collected: round2(payAgg.collected),
-      net_revenue: round2(revenue - payAgg.refunded),
+      discounts: round2(valid.reduce((s, o) => s + o.discount + o.points_discount, 0)),
       delivery_fees: round2(valid.reduce((s, o) => s + o.delivery_fee, 0)),
       tax: round2(valid.reduce((s, o) => s + o.tax, 0)),
       cost: round2(cost), profit: round2(approxProfit), approx_profit: round2(approxProfit),
@@ -2877,10 +2264,6 @@ R('GET', '/api/admin/reports', async (req, res, { query, send }) => {
     coupons: { uses: couponAgg.uses, discount_total: round2(valid.reduce((sum, o) => sum + o.discount, 0)) },
     points: { earned: pointsAgg.earned, redeemed: pointsAgg.redeemed },
     referrals: { invited: referralAgg.invited, completed: referralAgg.completed, points_granted: referralPointsAgg.points },
-    wallet: { liability: walletLiability, credited: round2(walletAgg.credited), debited: round2(walletAgg.debited),
-      used_in_period: round2(valid.reduce((sum, o) => sum + num(o.wallet_used), 0)) },
-    gift_cards: { issued: giftAgg.issued, redeemed: giftAgg.redeemed, active_count: giftAgg.active_count, active_value: round2(giftAgg.active_value) },
-    shifts: { count: shiftRows.length, hours: shiftHours, total_hours: shiftHours },
     best_hours: Object.values(hourMap).sort((a, b) => b.orders - a.orders).slice(0, 5)
       .map(x => ({ ...x, sales: round2(x.sales) })),
     best_days: Object.values(dayMap).sort((a, b) => b.orders - a.orders)
@@ -2901,7 +2284,7 @@ R('GET', '/api/admin/export/:kind', async (req, res, { params, query }) => {
   if (params.kind === 'orders') {
     header = ['رقم الطلب', 'الفاتورة', 'العميل', 'الهاتف', 'الحالة', 'الدفع', 'حالة الدفع', 'الفرعي', 'الخصم', 'التوصيل', 'الضريبة', 'الإجمالي', 'التاريخ'];
     rows = (await db.prepare('SELECT * FROM orders ORDER BY created_at DESC').all())
-      .map(o => [o.code, o.invoice_no, o.customer_name, o.phone, STATUS_AR[o.status], o.payment_method, o.payment_status, o.subtotal, o.discount + num(o.happy_discount), o.delivery_fee, o.tax, o.total, o.created_at]);
+      .map(o => [o.code, o.invoice_no, o.customer_name, o.phone, STATUS_AR[o.status], o.payment_method, o.payment_status, o.subtotal, o.discount, o.delivery_fee, o.tax, o.total, o.created_at]);
     filename = 'orders.csv';
   } else if (params.kind === 'products') {
     header = ['الاسم عربي', 'الاسم إنجليزي', 'التصنيف', 'السعر', 'قبل الخصم', 'التكلفة', 'متاح', 'المخزون'];
@@ -2909,9 +2292,9 @@ R('GET', '/api/admin/export/:kind', async (req, res, { params, query }) => {
       .map(p => [p.name_ar, p.name_en, p.cat, p.price, p.compare_price || '', p.cost_price, p.is_available ? 'نعم' : 'لا', p.track_stock ? p.stock : '']);
     filename = 'products.csv';
   } else if (params.kind === 'customers') {
-    header = ['الاسم', 'البريد', 'الهاتف', 'النقاط', 'رصيد المحفظة', 'الطلبات', 'إجمالي الإنفاق', 'وسوم داخلية', 'تاريخ التسجيل'];
+    header = ['الاسم', 'البريد', 'الهاتف', 'النقاط', 'الطلبات', 'إجمالي الإنفاق', 'وسوم داخلية', 'تاريخ التسجيل'];
     rows = (await customerRows(str(query.segment, 20)))
-      .map(u => [u.name, u.email, u.phone, u.points, u.wallet_balance || 0, u.orders_count, u.total_spent, u.tags || '', u.created_at]);
+      .map(u => [u.name, u.email, u.phone, u.points, u.orders_count, u.total_spent, u.tags || '', u.created_at]);
     filename = 'customers.csv';
   } else throw new ApiError(404, 'نوع تصدير غير معروف');
   const csv = '﻿' + [header, ...rows].map(r => r.map(csvEscape).join(',')).join('\n');
@@ -2957,21 +2340,8 @@ R('PUT', '/api/admin/settings', async (req, res, { body, send }) => {
     if (k === 'referral_points' && !(num(v) >= 0 && num(v) <= 100000)) bad('نقاط الإحالة غير صالحة');
     if (['late_new_minutes', 'late_confirmed_minutes', 'late_preparing_minutes'].includes(k) && !(num(v) >= 0 && num(v) <= 1440))
       bad('حد تأخير الطلبات بالدقائق من 0 إلى 1440');
-    if (['reservations_enabled', 'catering_enabled', 'wallet_enabled', 'gift_cards_enabled',
-         'happy_enabled', 'happy_stack_coupon'].includes(k) && ![0, 1, '0', '1', true, false].includes(v))
+    if (['reservations_enabled', 'catering_enabled'].includes(k) && ![0, 1, '0', '1', true, false].includes(v))
       bad('قيمة التفعيل غير صالحة');
-    if ((k === 'happy_from' || k === 'happy_to') && parseClock(v) === null)
-      bad('مواعيد الساعة السعيدة بصيغة ساعة:دقيقة مثل 15:00');
-    if (k === 'happy_type' && !['percent', 'fixed'].includes(v)) bad('نوع خصم الساعة السعيدة غير صالح');
-    if (k === 'happy_value' && !(num(v) >= 0 && num(v) <= 100000)) bad('قيمة خصم الساعة السعيدة غير صالحة');
-    if (['happy_min_order', 'happy_max_discount'].includes(k) && !(num(v) >= 0 && num(v) <= 1000000))
-      bad('حدود الساعة السعيدة غير صالحة');
-    if (k === 'happy_days') {
-      const days = String(v).split(',').map(x => x.trim()).filter(Boolean);
-      if (!days.length || days.some(x => !/^[0-6]$/.test(x))) bad('أيام الساعة السعيدة أرقام من 0 للأحد إلى 6 للسبت مفصولة بفاصلة');
-    }
-    if (k === 'abandoned_cart_hours' && !(num(v) >= 0 && num(v) <= 720))
-      bad('مدة اعتبار السلة متروكة بالساعات من 0 إلى 720');
     await setSetting(k, typeof DEFAULT_SETTINGS[k] === 'number' ? num(v) : str(v, 4000));
   }
   await audit(actor.id, 'settings.update', 'settings', '', Object.keys(body.settings || {}).join(','), req.socket.remoteAddress);
@@ -2992,8 +2362,7 @@ R('GET', '/api/admin/notifications', async (req, res, { send }) => {
 const BACKUP_TABLES = ['settings', 'roles', 'permissions', 'role_permissions', 'users', 'user_roles', 'user_permissions',
   'categories', 'products', 'product_options', 'branches', 'delivery_zones', 'product_branches', 'addresses', 'favorites',
   'carts', 'coupons', 'coupon_usages', 'payment_methods', 'orders', 'order_items', 'order_history', 'payments', 'reviews',
-  'notifications', 'audit_logs', 'loyalty_transactions', 'files', 'reservations', 'catering_requests',
-  'wallet_transactions', 'gift_cards', 'staff_shifts'];
+  'notifications', 'audit_logs', 'loyalty_transactions', 'files', 'reservations', 'catering_requests'];
 R('GET', '/api/admin/backup', async (req, res) => {
   const actor = await requirePerm(req, 'backup.manage');
   const tables = {};

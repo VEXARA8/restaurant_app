@@ -8,7 +8,7 @@ const state = {
   theme: localStorage.getItem('theme') || 'light',
   cart: JSON.parse(localStorage.getItem('cart') || '[]'),
   favorites: new Set(), categories: [], branches: [], paymentMethods: [],
-  status: null, happyHour: null, installPrompt: null, adminLive: { timer: null, latestId: null, newCount: 0, started: false },
+  status: null, installPrompt: null, adminLive: { timer: null, latestId: null, newCount: 0, started: false },
   adminReload: null,
 };
 const I18N = {
@@ -58,8 +58,6 @@ const I18N = {
     send_review: 'إرسال التقييم', choose_rating: 'اختر عدد النجوم', offer_code: 'استخدم الكود', until: 'حتى',
     on_sale_only: 'العروض فقط', bestseller_only: 'الأكثر مبيعًا فقط', filters: 'فلترة', results: 'نتيجة',
     reservations: 'حجز طاولة', catering: 'مناسبات وعزومات', referral: 'ادعُ صديقك', bookings: 'حجوزاتي',
-    wallet: 'محفظتي', giftcards: 'بطاقات الهدايا', abandoned: 'سلال متروكة', shifts: 'الحضور والورديات',
-    delivery_staff: 'طلباتي للتوصيل', happy_hour: 'ساعة سعيدة',
   },
   en: { home: 'Home', menu: 'Menu', offers: 'Offers', track: 'Track order', account: 'My account', admin: 'Admin panel',
     login: 'Sign in', register: 'Create account', logout: 'Sign out', cart: 'Cart', order_now: 'Order now',
@@ -107,8 +105,6 @@ const I18N = {
     send_review: 'Send review', choose_rating: 'Choose stars', offer_code: 'Use code', until: 'until',
     on_sale_only: 'On sale only', bestseller_only: 'Bestsellers only', filters: 'Filter', results: 'results',
     reservations: 'Book a table', catering: 'Catering & events', referral: 'Invite a friend', bookings: 'My bookings',
-    wallet: 'My wallet', giftcards: 'Gift cards', abandoned: 'Abandoned carts', shifts: 'Attendance & shifts',
-    delivery_staff: 'My deliveries', happy_hour: 'Happy hour',
   },
 };
 const t = k => (I18N[state.lang] && I18N[state.lang][k]) || I18N.ar[k] || k;
@@ -266,30 +262,6 @@ function statusHtml() {
     ? `<span class="status-live open"><span class="dot"></span>${ar() ? 'مفتوح الآن' : 'Open now'}${eta}</span>`
     : `<span class="status-live closed"><span class="dot"></span>${ar() ? 'مغلق الآن · يفتح ' + st.open_time : 'Closed · opens ' + st.open_time}</span>`;
 }
-function happyBannerHtml() {
-  const h = state.happyHour;
-  if (!h || !h.active) return '';
-  const off = h.type === 'percent' ? h.value + '%' : money(h.value);
-  return `<section class="happy-banner reveal"><span class="hb-ic">🕐</span>
-    <span class="hb-text"><b>${t('happy_hour')}: ${ar() ? 'خصم' : ''} ${off}</b>
-    <small>${ar() ? 'حتى ' + h.to : 'until ' + h.to}${h.min_order ? ' · ' + (ar() ? 'لطلبات من ' : 'orders from ') + money(h.min_order) : ''}
-    ${h.stack_coupon ? '' : ' · ' + (ar() ? 'لا يجمع مع كوبون، يطبق الأكبر' : 'best of coupon or happy hour applies')}</small></span>
-    ${h.ends_at ? `<span class="hb-count" data-countdown="${esc(h.ends_at)}"></span>` : ''}
-    <a class="btn sm" href="#/menu">${t('order_now')}</a></section>`;
-}
-const PAY_STATUS_LABEL = {
-  ar: { unpaid: 'غير مدفوع', proof_submitted: 'إثبات بانتظار المراجعة', paid: 'مدفوع بالكامل',
-    partially_paid: 'مدفوع جزئيًا', partially_refunded: 'مسترد جزئيًا', refunded: 'مسترد بالكامل', failed: 'فشل الدفع' },
-  en: { unpaid: 'Unpaid', proof_submitted: 'Proof under review', paid: 'Paid in full',
-    partially_paid: 'Partially paid', partially_refunded: 'Partially refunded', refunded: 'Fully refunded', failed: 'Payment failed' },
-};
-const payStatusLabel = st => PAY_STATUS_LABEL[state.lang][st] || st || '';
-function deliveryCodeHtml(o) {
-  if (!o.delivery_code || o.fulfillment !== 'delivery' || ['delivered', 'cancelled'].includes(o.status)) return '';
-  return `<div class="delivery-code-box"><span>🔑 ${ar() ? 'رمز التسليم' : 'Delivery code'}</span>
-    <b>${esc(o.delivery_code)}</b>
-    <small>${ar() ? 'اديه لموظف التوصيل عند استلام طلبك بس' : 'Give it to the delivery driver when you receive your order'}</small></div>`;
-}
 async function shareProduct(prod) {
   const url = location.origin + location.pathname + '#/product/' + prod.id;
   const title = L(prod, 'name') + ' — ' + S('restaurant_name');
@@ -389,7 +361,7 @@ function confirmDialog(msg) {
   });
 }
 const formData = form => Object.fromEntries(new FormData(form).entries());
-function busy(btn, on = true) { if (!btn) return; btn.disabled = on; if (on) { btn.dataset.txt = btn.innerHTML; btn.innerHTML = '⏳ ' + t('loading'); } else if (btn.dataset.txt) btn.innerHTML = btn.dataset.txt; }
+function busy(btn, on = true) { if (!btn) return; btn.disabled = on; if (on) { btn.dataset.txt = btn.innerHTML; btn.innerHTML = '<span class="btn-spinner" aria-hidden="true"></span> ' + t('loading'); } else if (btn.dataset.txt) btn.innerHTML = btn.dataset.txt; }
 
 /* ===== Cart ===== */
 const cartKey = i => i.product_id + '|' + [...(i.option_ids || [])].sort().join(',') + '|' + (i.removed || '') + '|' + (i.notes || '');
@@ -735,7 +707,6 @@ async function viewHome(app) {
       </div>
     </section>
     <div id="offers-ticker"></div>
-    ${happyBannerHtml()}
     ${localStorage.getItem('installDismissed') ? '' : installBannerHtml()}
     <section class="section" style="padding-top:.6rem">${sectionHead('', t('categories'), '#/menu')}
       <div class="cat-rail">${state.categories.map(c => `
@@ -1199,15 +1170,6 @@ async function viewCheckout(app) {
             <button type="button" class="btn ghost" id="co-coupon-btn">${t('apply')}</button></div>
           ${state.user && state.user.points > 0 ? `<label class="check mt"><input type="checkbox" id="co-points">
             ⭐ ${t('use_points')} (${state.user.points} ${t('points')} = ${money(state.user.points * Number(s.point_value_egp || 1))})</label>` : ''}
-          ${state.user && Number(s.wallet_enabled ?? 1) && Number(state.user.wallet_balance || 0) > 0 ? `
-          <div class="wallet-check mt"><label class="check"><input type="checkbox" id="co-wallet">
-            👛 ${ar() ? 'استخدم رصيد محفظتي' : 'Use my wallet balance'} (${money(state.user.wallet_balance)})</label>
-            <div class="flex mt" id="co-wallet-amount-wrap" style="display:none">
-              <input class="input" type="number" id="co-wallet-amount" min="0" step="0.01"
-                value="${Number(state.user.wallet_balance || 0)}" style="max-width:160px"
-                aria-label="${ar() ? 'المبلغ من المحفظة' : 'Wallet amount'}">
-              <span class="small muted">${ar() ? 'تقدر تستخدم جزء أو الكل' : 'Use part or all of it'}</span></div></div>` : ''}
-          ${state.happyHour?.active ? `<div class="happy-note mt">🕐 ${t('happy_hour')} ${ar() ? 'شغالة دلوقتي' : 'is on now'}${state.happyHour.ends_at ? ` · <span data-countdown="${esc(state.happyHour.ends_at)}"></span>` : ''}</div>` : ''}
           <div class="totals mt" id="co-totals"><div class="spinner" style="margin:1rem auto"></div></div>
           <div class="grid mt" style="gap:.6rem">
             <button type="submit" class="btn block" id="co-submit-web">✅ ${t('website_order')}</button>
@@ -1246,7 +1208,6 @@ async function viewCheckout(app) {
     payment_method: form.querySelector('input[name=payment_method]:checked')?.value,
     payment_proof: proofFile, channel,
     points_to_use: $('#co-points')?.checked ? state.user.points : 0,
-    wallet_amount: $('#co-wallet')?.checked ? Number($('#co-wallet-amount')?.value || 0) : 0,
   });
   let quoteTimer;
   const refreshQuote = async () => {
@@ -1255,14 +1216,11 @@ async function viewCheckout(app) {
       $('#co-totals').innerHTML = `
         <div><span>${t('subtotal')}</span><b>${money(q.subtotal)}</b></div>
         ${q.discount ? `<div><span>🎟️ ${t('discount')}</span><b style="color:var(--success)">-${money(q.discount)}</b></div>` : ''}
-        ${q.happy_discount ? `<div><span>🕐 ${t('happy_hour')}</span><b style="color:var(--success)">-${money(q.happy_discount)}</b></div>` : ''}
         ${q.points_discount ? `<div><span>⭐ ${t('points_discount')}</span><b style="color:var(--success)">-${money(q.points_discount)}</b></div>` : ''}
         <div><span>🛵 ${t('delivery_fee')}</span><b>${q.delivery_fee ? money(q.delivery_fee) : t('free')}</b></div>
         ${q.tax ? `<div><span>${t('tax')}</span><b>${money(q.tax)}</b></div>` : ''}
         ${q.payment_fee ? `<div><span>${t('payment_fee')}</span><b>${money(q.payment_fee)}</b></div>` : ''}
-        <div class="grand"><span>${t('grand_total')}</span><span>${money(q.total)}</span></div>
-        ${q.wallet_used ? `<div><span>👛 ${ar() ? 'من المحفظة' : 'From wallet'}</span><b>-${money(q.wallet_used)}</b></div>
-        <div class="grand due"><span>${ar() ? 'المتبقي للدفع' : 'Still due'}</span><span>${money(q.due_amount)}</span></div>` : ''}`;
+        <div class="grand"><span>${t('grand_total')}</span><span>${money(q.total)}</span></div>`;
     } catch (e) {
       $('#co-totals').innerHTML = `<p style="color:var(--danger);font-weight:700">${esc(friendlyError(e))}</p>`;
     }
@@ -1307,14 +1265,6 @@ async function viewCheckout(app) {
     else if (couponApplied) toast('🎟️ ✓', 'success');
   };
   const pts = $('#co-points'); if (pts) pts.onchange = scheduleQuote;
-  const walletCheck = $('#co-wallet');
-  if (walletCheck) walletCheck.onchange = () => {
-    $('#co-wallet-amount-wrap').style.display = walletCheck.checked ? '' : 'none';
-    scheduleQuote();
-  };
-  const walletAmount = $('#co-wallet-amount');
-  if (walletAmount) walletAmount.oninput = scheduleQuote;
-  startCountdowns(app);
   /* Map picker (Leaflet + OpenStreetMap) */
   const setCoords = (la, ln) => { lat = la; lng = ln; $('#co-coords').textContent = Number(la).toFixed(5) + ', ' + Number(ln).toFixed(5); };
   /* NOTE: the translation helper above is also called `L`, so Leaflet must be
@@ -1356,7 +1306,6 @@ async function viewCheckout(app) {
     try {
       const r = await api('/api/orders', { method: 'POST', body: payload(channel) });
       state.cart = []; saveCart(false);
-      if (state.user) { try { state.user = (await api('/api/auth/me')).user; } catch {} }
       localStorage.removeItem('checkoutDraft');
       localStorage.removeItem('appliedCoupon');
       localStorage.setItem('lastOrder', JSON.stringify({ code: r.order.code, phone: r.order.phone, total: r.order.total, at: r.order.created_at }));
@@ -1365,9 +1314,7 @@ async function viewCheckout(app) {
         <div style="font-size:4rem">🎉</div><h2>${t('order_success')}</h2>
         <p>${esc(r.message)}</p>
         <p>${t('order_code')}: <b style="font-size:1.3rem">${esc(r.order.code)}</b></p>
-        <p>${t('grand_total')}: <b class="price">${money(r.order.total)}</b>
-        ${r.order.wallet_used ? `<br>👛 ${ar() ? 'من المحفظة' : 'From wallet'}: ${money(r.order.wallet_used)} · ${ar() ? 'المتبقي' : 'Due'}: <b>${money(r.order.due_amount ?? Math.max(0, r.order.total - r.order.wallet_used))}</b>` : ''}</p>
-        ${deliveryCodeHtml(r.order)}
+        <p>${t('grand_total')}: <b class="price">${money(r.order.total)}</b></p>
         <div class="flex" style="justify-content:center">
           <a class="btn" href="#/track?code=${esc(r.order.code)}&phone=${encodeURIComponent(r.order.phone)}">📦 ${t('track_order')}</a>
           ${r.whatsapp_url ? `<a class="btn success" target="_blank" rel="noopener" href="${esc(r.whatsapp_url)}">💬 WhatsApp</a>` : ''}
@@ -1427,16 +1374,11 @@ function orderTotalsHtml(o) {
   return `<div class="totals mt">
     <div><span>${t('subtotal')}</span><b>${money(o.subtotal)}</b></div>
     ${o.discount ? `<div><span>🎟️ ${t('discount')} (${esc(o.coupon_code)})</span><b>-${money(o.discount)}</b></div>` : ''}
-    ${o.happy_discount ? `<div><span>🕐 ${t('happy_hour')}</span><b>-${money(o.happy_discount)}</b></div>` : ''}
     ${o.points_discount ? `<div><span>⭐ ${t('points_discount')}</span><b>-${money(o.points_discount)}</b></div>` : ''}
     <div><span>🛵 ${t('delivery_fee')}</span><b>${o.delivery_fee ? money(o.delivery_fee) : t('free')}</b></div>
     ${o.tax ? `<div><span>${t('tax')}</span><b>${money(o.tax)}</b></div>` : ''}
     ${o.payment_fee ? `<div><span>${t('payment_fee')}</span><b>${money(o.payment_fee)}</b></div>` : ''}
-    <div class="grand"><span>${t('grand_total')}</span><span>${money(o.total)}</span></div>
-    ${o.wallet_used ? `<div><span>👛 ${ar() ? 'من المحفظة' : 'From wallet'}</span><b>-${money(o.wallet_used)}</b></div>` : ''}
-    ${o.refunded_amount ? `<div><span>↩️ ${ar() ? 'مسترد' : 'Refunded'}</span><b>${money(o.refunded_amount)}</b></div>` : ''}
-    ${o.due_amount != null && o.due_amount > 0 && o.status !== 'cancelled' ? `<div><span>${ar() ? 'المتبقي للدفع' : 'Still due'}</span><b>${money(o.due_amount)}</b></div>` : ''}
-    <div><span>${t('payment')} — ${t('status')}</span><b>${esc(payStatusLabel(o.payment_status))}</b></div></div>`;
+    <div class="grand"><span>${t('grand_total')}</span><span>${money(o.total)}</span></div></div>`;
 }
 function invoiceHtml(o) {
   const s = state.settings;
@@ -1447,7 +1389,7 @@ function invoiceHtml(o) {
     <div class="small">${t('order_code')}: ${esc(o.code)}</div><div class="small">${fmtDate(o.created_at)}</div></div></div>
     <hr><p><b>${t('name')}:</b> ${esc(o.customer_name)} · <b>${t('phone')}:</b> ${esc(o.phone)}<br>
     <b>${o.fulfillment === 'delivery' ? t('address') : t('pickup')}:</b> ${esc(o.address || (state.lang === 'ar' ? o.branch_name_ar : o.branch_name_en))}
-    <br><b>${t('payment')}:</b> ${esc(state.lang === 'ar' ? o.payment_name_ar : o.payment_name_en)} — ${esc(payStatusLabel(o.payment_status))}</p>
+    <br><b>${t('payment')}:</b> ${esc(state.lang === 'ar' ? o.payment_name_ar : o.payment_name_en)} — ${esc(o.payment_status)}</p>
     ${orderItemsHtml(o)}${orderTotalsHtml(o)}
     <p class="center small" style="margin-top:1rem">${state.lang === 'ar' ? 'شكرًا لطلبك منا، بالهناء والشفاء 🍽️' : 'Thank you for ordering, enjoy your meal 🍽️'}</p>
   </div>`;
@@ -1487,7 +1429,7 @@ async function viewTrack(app, params) {
           return `<div class="ev ${done ? 'done' : ''}"><b>${STATUS_LABEL[state.lang][st]}</b>
             ${hist ? `<span class="small muted">— ${fmtDate(hist.created_at)}${hist.note ? ' · ' + esc(hist.note) : ''}</span>` : ''}</div>`;
         }).join('')}</div>`}
-        ${deliveryCodeHtml(o)}<h4 class="mt">${t('order_details')}</h4>${orderItemsHtml(o)}${orderTotalsHtml(o)}
+        <h4 class="mt">${t('order_details')}</h4>${orderItemsHtml(o)}${orderTotalsHtml(o)}
         <div class="flex mt"><button class="btn ghost sm" id="trk-refresh">↻ ${state.lang === 'ar' ? 'تحديث الحالة' : 'Refresh status'}</button>
         <span class="small muted" id="trk-updated">${state.lang === 'ar' ? 'آخر تحديث' : 'Updated'}: ${new Date().toLocaleTimeString(state.lang === 'ar' ? 'ar-EG' : 'en-GB')}</span>
         <button class="btn ghost sm" id="trk-invoice">🧾 ${t('invoice')}</button>
@@ -1654,12 +1596,12 @@ async function viewAccount(app, params) {
   if (!state.user) { location.hash = '#/login'; return; }
   const tab = params.tab || 'profile';
   const tabs = [['profile', '👤 ' + t('profile')], ['orders', '📦 ' + t('my_orders')], ['bookings', '🪑 ' + t('bookings')],
-    ['wallet', '👛 ' + t('wallet')], ['referral', '🎁 ' + t('referral')], ['favorites', '❤️ ' + t('favorites')],
+    ['referral', '🎁 ' + t('referral')], ['favorites', '❤️ ' + t('favorites')],
     ['addresses', '📍 ' + t('addresses')], ['notifications', '🔔 ' + t('notifications')]];
   app.innerHTML = `<div class="container section">
     <div class="spread mb"><div class="flex"><span class="avatar" style="width:58px;height:58px;font-size:1.4rem">${esc(state.user.name[0] || '؟')}</span>
       <div><h2 style="margin:0">${esc(state.user.name)}</h2>
-      <div class="muted small">${esc(state.user.email || '')} · ${esc(state.user.phone || '')} · ⭐ ${state.user.points} ${t('points')} · 👛 ${money(state.user.wallet_balance || 0)}</div></div></div>
+      <div class="muted small">${esc(state.user.email || '')} · ${esc(state.user.phone || '')} · ⭐ ${state.user.points} ${t('points')}</div></div></div>
       <div class="flex">${isStaffUser() ? `<a class="btn sm" href="#/admin">⚙️ ${t('admin')}</a>` : ''}
       <button class="btn ghost sm" id="logout-btn">🚪 ${t('logout')}</button></div></div>
     ${state.user.email && !state.user.email_verified ? `<div class="card mb spread">
@@ -1727,7 +1669,7 @@ async function viewAccount(app, params) {
     body.innerHTML = orders.length ? `<div class="grid grid-2">${orders.map(o => `
       <div class="card"><div class="spread"><b>${esc(o.code)}</b>${statusPill(o.status)}</div>
         <div class="muted small">${fmtDate(o.created_at)} · ${o.items.length} ${state.lang === 'ar' ? 'منتج' : 'items'}</div>
-        ${deliveryCodeHtml(o)}${orderItemsHtml(o)}${orderTotalsHtml(o)}
+        ${orderItemsHtml(o)}${orderTotalsHtml(o)}
         <div class="flex mt">
           <a class="btn ghost sm" href="#/track?code=${esc(o.code)}&phone=${encodeURIComponent(o.phone)}">📦 ${t('track')}</a>
           <button class="btn ghost sm" data-invoice="${o.id}">🧾 ${t('invoice')}</button>
@@ -1791,40 +1733,6 @@ async function viewAccount(app, params) {
         <button class="btn ghost sm mt" data-copy-code="${esc(c.code)}">📋 ${ar() ? 'نسخ الرقم' : 'Copy code'}</button></div>`).join('')}</div>`
         : `<div class="empty"><div class="ic">🎉</div><h3>${ar() ? 'لا طلبات مناسبات بعد' : 'No catering requests yet'}</h3></div>`}`;
     $$('[data-copy-code]', body).forEach(b => b.onclick = () => copyText(b.dataset.copyCode, b.dataset.copyCode));
-  } else if (tab === 'wallet') {
-    const d = await api('/api/account/wallet');
-    const kindLabel = { gift_card: ar() ? 'بطاقة هدية' : 'Gift card', order: ar() ? 'دفع طلب' : 'Order payment',
-      order_cancel_refund: ar() ? 'إرجاع طلب ملغي' : 'Cancelled order return', refund: ar() ? 'استرداد' : 'Refund',
-      admin_credit: ar() ? 'شحن من المطعم' : 'Restaurant credit', admin_debit: ar() ? 'خصم من المطعم' : 'Restaurant debit' };
-    body.innerHTML = `<div class="grid grid-2" style="align-items:start">
-      <div class="card wallet-card">
-        <div class="muted small">👛 ${t('wallet')}</div>
-        <div class="wallet-balance">${money(d.balance)}</div>
-        <p class="small muted">${d.wallet_enabled
-          ? (ar() ? 'استخدم رصيدك كله أو جزء منه وانت بتأكد الطلب.' : 'Use all or part of your balance at checkout.')
-          : (ar() ? 'استخدام المحفظة موقوف حاليًا من المطعم، ورصيدك محفوظ.' : 'Wallet use is currently paused; your balance is safe.')}</p>
-        ${d.gift_cards_enabled ? `<form id="gift-redeem-form" class="mt">
-          <div class="field"><label>🎁 ${ar() ? 'عندك بطاقة هدية؟ اشحنها هنا' : 'Have a gift card? Redeem it here'}</label>
-          <div class="flex"><input class="input" name="code" required placeholder="GIFT-XXXX-XXXX" style="flex:1;text-transform:uppercase">
-          <button class="btn">${ar() ? 'شحن' : 'Redeem'}</button></div></div></form>` : ''}
-      </div>
-      <div class="card"><h3>${ar() ? 'حركات المحفظة' : 'Wallet history'}</h3>
-        ${d.transactions.length ? d.transactions.map(x => `<div class="spread small wallet-tx">
-          <span><b>${esc(kindLabel[x.kind] || x.kind)}</b><div class="muted">${esc(x.reason || '')} · ${fmtDate(x.created_at)}</div></span>
-          <span style="text-align:end"><b style="color:${x.amount >= 0 ? 'var(--success)' : 'var(--danger)'}">${x.amount >= 0 ? '+' : ''}${money(x.amount)}</b>
-          <div class="muted">${ar() ? 'الرصيد' : 'Balance'}: ${money(x.balance_after)}</div></span></div>`).join('')
-          : `<p class="muted small">${ar() ? 'لسه مفيش حركات في محفظتك.' : 'No wallet activity yet.'}</p>`}
-      </div></div>`;
-    const gf = $('#gift-redeem-form', body);
-    if (gf) gf.onsubmit = async e => {
-      e.preventDefault(); const btn = $('button.btn', e.target); busy(btn);
-      try {
-        const r = await api('/api/account/wallet/redeem', { method: 'POST', body: formData(e.target) });
-        toast('🎁 ' + r.message, 'success');
-        try { state.user = (await api('/api/auth/me')).user; } catch {}
-        router();
-      } catch (err) { toast(friendlyError(err), 'error'); busy(btn, false); }
-    };
   } else if (tab === 'referral') {
     const d = await api('/api/account/referral');
     const link = location.origin + location.pathname + '#/register?ref=' + encodeURIComponent(d.referral_code);
@@ -2063,7 +1971,13 @@ function viewPage(app, slug) {
 }
 
 /* ===== Router & boot ===== */
+function showPageProgress() { const el = $('#page-progress'); if (el) el.classList.add('on'); }
+function hidePageProgress() { const el = $('#page-progress'); if (el) el.classList.remove('on'); }
 async function router() {
+  showPageProgress();
+  try { return await route(); } finally { hidePageProgress(); }
+}
+async function route() {
   const app = $('#app');
   closeDrawer(); closeModal();
   const [pathPart, queryPart] = location.hash.replace(/^#/, '').split('?');
@@ -2108,13 +2022,34 @@ async function boot() {
   state.branches = state.boot.branches;
   state.paymentMethods = state.boot.payment_methods;
   state.status = state.boot.status || null;
-  state.happyHour = state.boot.happy_hour || null;
+  const splashName = $('#splash-name');
+  if (splashName && S('restaurant_name')) splashName.textContent = S('restaurant_name');
+  try { if (S('restaurant_name')) localStorage.setItem('restaurant_name_cache', S('restaurant_name')); } catch {}
   await loadFavorites();
   await mergeServerCart();
 }
 window.addEventListener('hashchange', router);
-boot().then(() => { renderShell(); router(); }).catch(e => {
-  $('#app').innerHTML = `<div class="container section"><div class="empty error-box"><div class="ic">⚠️</div><h3>${esc(friendlyError(e))}</h3><button class="btn" onclick="location.reload()">↻ ${state.lang === 'ar' ? 'إعادة المحاولة' : 'Retry'}</button></div></div>`;
+function hideBootSplash() {
+  const el = $('#boot-splash');
+  if (!el || el.classList.contains('hide')) return;
+  el.classList.add('hide');
+  setTimeout(() => el.remove(), 450);
+}
+function bootSplashRetry(message) {
+  const text = $('#splash-text'), action = $('#splash-action'), bar = document.querySelector('.splash-bar');
+  if (!text || !action) return;
+  if (bar) bar.style.display = 'none';
+  text.textContent = message;
+  action.innerHTML = `<button class="btn" onclick="location.reload()">↻ ${state.lang === 'ar' ? 'إعادة المحاولة' : 'Retry'}</button>`;
+}
+const splashSlowTimer = setTimeout(() => {
+  const el = $('#boot-splash');
+  if (el && !el.classList.contains('hide'))
+    bootSplashRetry(state.lang === 'ar' ? 'الاتصال بطيء شوية، لسه بنحمّل…' : 'Connection is slow, still loading…');
+}, 10000);
+boot().then(async () => { renderShell(); await router(); clearTimeout(splashSlowTimer); hideBootSplash(); }).catch(e => {
+  clearTimeout(splashSlowTimer);
+  bootSplashRetry(friendlyError(e));
 });
 
 /* ===== PWA, connectivity & admin live alerts ===== */
@@ -2192,8 +2127,7 @@ async function pollAdminLive() {
     const isNewArrival = state.adminLive.started && latestId && latestId !== state.adminLive.latestId;
     state.adminLive.latestId = latestId;
     setAdminBadge(d.new_orders || 0, { orders: d.new_orders || 0, reservations: d.pending_reservations || 0,
-      catering: d.new_catering || 0, payments: (d.pending_payments || 0) + (d.partially_paid || 0),
-      reviews: d.pending_reviews || 0, abandoned: d.abandoned_carts || 0, shifts: d.present_staff || 0 });
+      catering: d.new_catering || 0, payments: d.pending_payments || 0, reviews: d.pending_reviews || 0 });
     if (isNewArrival) {
       playOrderBeep();
       toast(`🆕 ${state.lang === 'ar' ? 'طلب جديد' : 'New order'} ${d.latest_order.code} — ${money(d.latest_order.total)}`,
@@ -2214,7 +2148,6 @@ function startAdminLive() {
 const ADMIN_SECTIONS = [
   ['dashboard', '📊', 'dashboard', 'dashboard.view'],
   ['orders', '📦', 'orders', null],
-  ['delivery', '🛵', 'delivery_staff', 'delivery.view'],
   ['reservations', '🪑', 'reservations', 'reservations.view'],
   ['catering', '🎉', 'catering', 'catering.view'],
   ['kitchen', '👨‍🍳', 'kitchen', null],
@@ -2223,13 +2156,9 @@ const ADMIN_SECTIONS = [
   ['coupons', '🎟️', 'coupons', 'coupons.manage'],
   ['customers', '👥', 'customers', 'customers.view'],
   ['staff', '🧑‍💼', 'staff', 'staff.view'],
-  ['shifts', '🕐', 'shifts', 'shifts.view'],
   ['roles', '🔐', 'roles', 'roles.manage'],
   ['branches', '🏪', 'branches', 'branches.manage'],
   ['payments', '💳', 'payments', 'payments.view'],
-  ['wallet', '👛', 'wallet', 'wallet.view'],
-  ['giftcards', '🎁', 'giftcards', 'giftcards.view'],
-  ['abandoned', '🛒', 'abandoned', 'abandoned.view'],
   ['reviews', '⭐', 'reviews_admin', 'reviews.moderate'],
   ['reports', '📈', 'reports', 'reports.view'],
   ['notifications', '🔔', 'notifications', 'notifications.view'],
@@ -2249,10 +2178,10 @@ async function viewAdmin(app, section, params) {
     : key === 'kitchen' ? (can('kitchen.view') || can('orders.view')) : can(perm));
   if (!visible.some(([k]) => k === section)) section = visible[0]?.[0] || 'orders';
   const GROUPS = [
-    [state.lang === 'ar' ? 'نظرة عامة' : 'Overview', ['dashboard', 'orders', 'delivery', 'reservations', 'catering', 'kitchen']],
+    [state.lang === 'ar' ? 'نظرة عامة' : 'Overview', ['dashboard', 'orders', 'reservations', 'catering', 'kitchen']],
     [state.lang === 'ar' ? 'المنيو والعروض' : 'Menu & offers', ['products', 'categories', 'coupons']],
-    [state.lang === 'ar' ? 'الناس' : 'People', ['customers', 'staff', 'shifts', 'roles']],
-    [state.lang === 'ar' ? 'التشغيل' : 'Operations', ['branches', 'payments', 'wallet', 'giftcards', 'abandoned', 'reviews']],
+    [state.lang === 'ar' ? 'الناس' : 'People', ['customers', 'staff', 'roles']],
+    [state.lang === 'ar' ? 'التشغيل' : 'Operations', ['branches', 'payments', 'reviews']],
     [state.lang === 'ar' ? 'النظام' : 'System', ['reports', 'notifications', 'settings', 'audit']],
   ];
   const byKey = Object.fromEntries(visible.map(v => [v[0], v]));
@@ -2260,11 +2189,9 @@ async function viewAdmin(app, section, params) {
     dashboard: ['نظرة عامة', 'Overview'], kitchen: ['المطبخ', 'Kitchen'],
     reservations: ['الحجوزات', 'Bookings'], catering: ['المناسبات', 'Catering'],
     coupons: ['الكوبونات', 'Coupons'], roles: ['الصلاحيات', 'Roles'], audit: ['السجل', 'Audit'],
-    delivery: ['التوصيل', 'Deliveries'], wallet: ['المحافظ', 'Wallets'], giftcards: ['بطاقات هدايا', 'Gift cards'],
-    abandoned: ['سلال متروكة', 'Abandoned'], shifts: ['الحضور', 'Shifts'],
   };
   const navLabel = ([key, , label]) => SHORT[key] ? SHORT[key][state.lang === 'ar' ? 0 : 1] : t(label);
-  const navItem = item => `<a href="#/admin/${item[0]}" class="${section === item[0] ? 'active' : ''}"><span class="nav-ic">${item[1]}</span><span>${navLabel(item)}</span>${['orders', 'reservations', 'catering', 'payments', 'reviews', 'abandoned', 'shifts'].includes(item[0]) ? `<span class="badge-dot admin-new-badge" data-admin-badge="${item[0]}" style="display:none">0</span>` : ''}</a>`;
+  const navItem = item => `<a href="#/admin/${item[0]}" class="${section === item[0] ? 'active' : ''}"><span class="nav-ic">${item[1]}</span><span>${navLabel(item)}</span>${['orders', 'reservations', 'catering', 'payments', 'reviews'].includes(item[0]) ? `<span class="badge-dot admin-new-badge" data-admin-badge="${item[0]}" style="display:none">0</span>` : ''}</a>`;
   const current = byKey[section];
   app.innerHTML = `<div class="admin-shell">
     <header class="admin-topbar"><div class="admin-topbar-in">
@@ -2274,7 +2201,7 @@ async function viewAdmin(app, section, params) {
         <small>${esc(S('restaurant_name'))} · ${esc(state.user.name)}</small></div>
       <div class="admin-search">
         <input class="input" id="admin-global-q" type="search" autocomplete="off"
-          placeholder="${state.lang === 'ar' ? 'بحث: طلب، حجز، بطاقة هدية، سلة، منتج، عميل…' : 'Search orders, bookings, gift cards, carts…'}"
+          placeholder="${state.lang === 'ar' ? 'بحث: طلب، حجز، مناسبة، منتج، عميل…' : 'Search orders, bookings, events, products…'}"
           aria-label="${state.lang === 'ar' ? 'بحث عام في الإدارة' : 'Global admin search'}">
         <div class="admin-search-results" id="admin-global-results" hidden></div>
       </div>
@@ -2305,7 +2232,6 @@ async function viewAdmin(app, section, params) {
       <a href="#/"><span class="nav-ic">🏠</span><span>${t('home')}</span></a>
       </nav>
       <div class="admin-tools">
-        <div id="shift-widget" class="shift-widget"></div>
         <div class="small admin-shortcut-hint">${state.lang === 'ar' ? 'اختصارات: / بحث · O طلبات · K مطبخ · ? مساعدة' : 'Shortcuts: / search · O orders · K kitchen · ? help'}</div>
       </div>
     </aside>
@@ -2315,300 +2241,18 @@ async function viewAdmin(app, section, params) {
   const activeNav = $('.sidebar a.active', app);
   if (activeNav) activeNav.scrollIntoView({ block: 'nearest', inline: 'center' });
   const body = $('#admin-body');
-  const views = { dashboard: adminDashboard, orders: adminOrders, delivery: adminDelivery,
-    reservations: adminReservations, catering: adminCatering,
+  const views = { dashboard: adminDashboard, orders: adminOrders, reservations: adminReservations, catering: adminCatering,
     kitchen: adminKitchen, products: adminProducts, categories: adminCategories,
-    coupons: adminCoupons, customers: adminCustomers, staff: adminStaff, shifts: adminShifts,
-    roles: adminRoles, branches: adminBranches,
-    payments: adminPayments, wallet: adminWallet, giftcards: adminGiftCards, abandoned: adminAbandoned,
-    reviews: adminReviews, reports: adminReports, notifications: adminNotifications,
+    coupons: adminCoupons, customers: adminCustomers, staff: adminStaff, roles: adminRoles, branches: adminBranches,
+    payments: adminPayments, reviews: adminReviews, reports: adminReports, notifications: adminNotifications,
     settings: adminSettings, audit: adminAudit };
   bindAdminTools(app);
-  bindShiftWidget(app);
   bindAdminShortcuts();
   startAdminLive();
   setAdminBadge(state.adminLive.newCount || 0);
   await views[section](body, params);
   enhanceTables(body);
   observeReveals(body);
-}
-
-
-/* وردية الموظف نفسه من الشريط الجانبي */
-async function bindShiftWidget(app) {
-  const box = $('#shift-widget', app);
-  if (!box) return;
-  const paint = async () => {
-    try {
-      const d = await api('/api/account/shift');
-      box.innerHTML = d.open_shift
-        ? `<div class="small">🟢 ${ar() ? 'ورديتك شغالة من' : 'On shift since'} ${fmtDate(d.open_shift.started_at)}</div>
-           <button class="btn ghost sm block mt" id="shift-out">${ar() ? 'إنهاء الوردية' : 'Clock out'}</button>`
-        : `<button class="btn ghost sm block" id="shift-in">🕐 ${ar() ? 'بدء الوردية' : 'Clock in'}</button>`;
-      const inBtn = $('#shift-in', box), outBtn = $('#shift-out', box);
-      if (inBtn) inBtn.onclick = async () => {
-        try { await api('/api/account/shift/clock-in', { method: 'POST', body: {} });
-          toast(ar() ? 'بدأت ورديتك ✓' : 'Clocked in ✓', 'success'); paint(); pollAdminLive(); }
-        catch (e) { toast(friendlyError(e), 'error'); }
-      };
-      if (outBtn) outBtn.onclick = async () => {
-        try { await api('/api/account/shift/clock-out', { method: 'POST', body: {} });
-          toast(ar() ? 'خلصت ورديتك ✓' : 'Clocked out ✓', 'success'); paint(); pollAdminLive(); }
-        catch (e) { toast(friendlyError(e), 'error'); }
-      };
-    } catch { box.innerHTML = ''; }
-  };
-  paint();
-}
-/* طلبات التوصيل المسندة لموظف التوصيل فقط */
-async function adminDelivery(body) {
-  body.innerHTML = adminHead('🛵 ' + t('delivery_staff'),
-    `<button class="btn ghost sm" id="dl-refresh">↻ ${ar() ? 'تحديث' : 'Refresh'}</button>`) +
-    `<p class="muted small">${ar()
-      ? 'طلباتك المسندة بس. عند التسليم اطلب رمز الـ4 أرقام من العميل واكتبه هنا.'
-      : 'Only your assigned orders. Ask the customer for the 4-digit code on delivery.'}</p>
-     <div id="dl-list"><div class="spinner"></div></div>`;
-  const load = async () => {
-    const { orders } = await api('/api/admin/orders');
-    const mine = orders.filter(o => o.fulfillment === 'delivery');
-    $('#dl-list', body).innerHTML = mine.length ? `<div class="grid grid-2">${mine.map(o => `
-      <div class="card"><div class="spread"><b>${esc(o.code)}</b>${statusPill(o.status)}</div>
-        <div class="small"><b>${esc(o.customer_name)}</b> · ${esc(o.phone)}</div>
-        <div class="small muted">📍 ${esc(o.address || '')}</div>
-        <div class="small">${o.items.map(i => esc(ar() ? i.name_ar : (i.name_en || i.name_ar)) + ' × ' + i.qty).join('، ')}</div>
-        ${o.notes ? `<div class="small">📝 ${esc(o.notes)}</div>` : ''}
-        <div class="spread mt"><span>${t('grand_total')}: <b>${money(o.total)}</b></span>
-          <span>${ar() ? 'المتبقي للتحصيل' : 'To collect'}: <b>${money(o.due_amount ?? o.total)}</b></span></div>
-        <div class="small muted">${esc(payStatusLabel(o.payment_status))}${o.wallet_used ? ' · 👛 ' + money(o.wallet_used) : ''}</div>
-        <div class="flex mt">
-          <a class="btn ghost sm" href="tel:${esc(o.phone)}">📞 ${ar() ? 'اتصال' : 'Call'}</a>
-          <a class="btn ghost sm" target="_blank" rel="noopener" href="https://wa.me/${String(o.phone).replace(/[^\d]/g, '')}">💬 WhatsApp</a>
-          <a class="btn ghost sm" target="_blank" rel="noopener"
-            href="https://maps.google.com/?q=${o.lat && o.lng ? o.lat + ',' + o.lng : encodeURIComponent(o.address || '')}">🗺️ ${ar() ? 'خرائط' : 'Maps'}</a>
-        </div>
-        ${o.status === 'ready' ? `<button class="btn block mt" data-dl-out="${o.id}">🛵 ${STATUS_LABEL[state.lang].out_for_delivery}</button>` : ''}
-        ${o.status === 'out_for_delivery' ? `<div class="flex mt">
-          <input class="input" data-dl-code="${o.id}" inputmode="numeric" maxlength="4" placeholder="🔑 ${ar() ? 'رمز التسليم' : 'Delivery code'}" style="flex:1">
-          <button class="btn" data-dl-done="${o.id}">✓ ${STATUS_LABEL[state.lang].delivered}</button></div>` : ''}
-      </div>`).join('')}</div>`
-      : `<div class="empty"><div class="ic">🛵</div><h3>${ar() ? 'مفيش طلبات مسندة ليك دلوقتي' : 'No orders assigned to you right now'}</h3></div>`;
-    const patch = async (id, payload) => {
-      try { await api('/api/admin/orders/' + id, { method: 'PATCH', body: payload });
-        toast(t('saved') + ' ✓', 'success'); pollAdminLive(); load(); }
-      catch (e) { toast(friendlyError(e), 'error'); }
-    };
-    $$('[data-dl-out]', body).forEach(b => b.onclick = () => patch(b.dataset.dlOut, { status: 'out_for_delivery' }));
-    $$('[data-dl-done]', body).forEach(b => b.onclick = () => {
-      const code = $(`[data-dl-code="${b.dataset.dlDone}"]`, body)?.value.trim();
-      if (!code) { toast(ar() ? 'اكتب رمز التسليم من العميل' : 'Enter the customer delivery code', 'error'); return; }
-      patch(b.dataset.dlDone, { status: 'delivered', delivery_code: code });
-    });
-    enhanceTables(body);
-  };
-  $('#dl-refresh', body).onclick = load;
-  state.adminReload = load;
-  load();
-}
-async function adminWallet(body, params = {}) {
-  body.innerHTML = adminHead('👛 ' + (ar() ? 'محافظ العملاء' : 'Customer wallets')) + `
-    <div id="wallet-summary"></div>
-    <div class="toolbar"><input class="input grow" id="wallet-q" value="${esc(params.q || '')}"
-      placeholder="🔎 ${ar() ? 'اسم أو هاتف أو بريد العميل' : 'Customer name, phone or email'}"></div>
-    <div id="wallet-list"><div class="spinner"></div></div>
-    <div id="wallet-tx" class="mt"></div>`;
-  const load = async () => {
-    const d = await api('/api/admin/wallet?q=' + encodeURIComponent($('#wallet-q', body).value));
-    $('#wallet-summary', body).innerHTML = `<div class="grid grid-3 mb">
-      <div class="card stat"><div class="ic">👛</div><div class="stat-text">
-        <span class="muted">${ar() ? 'إجمالي التزامات المحافظ' : 'Total wallet liability'}</span><b>${money(d.liability)}</b></div></div>
-      <div class="card stat"><div class="ic">👥</div><div class="stat-text">
-        <span class="muted">${ar() ? 'عملاء معاهم رصيد' : 'Customers with balance'}</span><b>${d.customers_with_balance}</b></div></div>
-      <div class="card stat"><div class="ic">🧾</div><div class="stat-text">
-        <span class="muted">${ar() ? 'آخر حركات' : 'Recent activity'}</span><b>${d.transactions.length}</b></div></div></div>`;
-    $('#wallet-list', body).innerHTML = d.customers.length ? `<div class="card tbl-wrap"><table class="tbl">
-      <tr><th>${t('name')}</th><th>${t('phone')}</th><th>👛 ${ar() ? 'الرصيد' : 'Balance'}</th><th>⭐</th><th></th></tr>
-      ${d.customers.map(u => `<tr><td><b>${esc(u.name)}</b><div class="small muted">${esc(u.email || '')}</div></td>
-        <td>${esc(u.phone || '')}</td><td><b>${money(u.wallet_balance)}</b></td><td>${u.points}</td>
-        <td>${can('wallet.manage') ? `<button class="btn ghost sm" data-wallet-adjust="${u.id}|${esc(u.name)}">${ar() ? 'شحن / خصم' : 'Adjust'}</button>` : ''}</td></tr>`).join('')}
-      </table></div>` : `<div class="empty"><div class="ic">👛</div><h3>${t('no_results')}</h3></div>`;
-    $('#wallet-tx', body).innerHTML = `<div class="card"><h3>${ar() ? 'آخر حركات المحافظ' : 'Recent wallet activity'}</h3>
-      ${d.transactions.length ? d.transactions.slice(0, 30).map(x => `<div class="spread small wallet-tx">
-        <span><b>${esc(x.user_name || '—')}</b> <span class="muted">${esc(x.reason || x.kind)} · ${fmtDate(x.created_at)}</span></span>
-        <b style="color:${x.amount >= 0 ? 'var(--success)' : 'var(--danger)'}">${x.amount >= 0 ? '+' : ''}${money(x.amount)}</b></div>`).join('')
-        : `<p class="muted small">${t('no_results')}</p>`}</div>`;
-    $$('[data-wallet-adjust]', body).forEach(b => b.onclick = () => {
-      const [id, name] = b.dataset.walletAdjust.split('|');
-      const box = openModal(`<h3>👛 ${esc(name)}</h3>
-        <div class="field"><label>${ar() ? 'المبلغ (+ شحن، − خصم)' : 'Amount (+ credit, − debit)'}</label>
-          <input class="input" type="number" step="0.01" id="wa-amount" placeholder="100 أو -50"></div>
-        <div class="field"><label>${ar() ? 'السبب (لازم)' : 'Reason (required)'}</label>
-          <input class="input" id="wa-reason" maxlength="300"></div>
-        <div class="flex" style="justify-content:flex-end"><button class="btn ghost" data-close>${t('cancel')}</button>
-        <button class="btn" id="wa-save">${t('save')}</button></div>`);
-      $('[data-close]', box).onclick = closeModal;
-      $('#wa-save', box).onclick = async e => {
-        busy(e.currentTarget);
-        try {
-          const r = await api('/api/admin/wallet/adjust', { method: 'POST', body: {
-            user_id: id, amount: Number($('#wa-amount', box).value), reason: $('#wa-reason', box).value } });
-          closeModal(); toast('👛 ' + money(r.balance), 'success'); load();
-        } catch (err) { toast(friendlyError(err), 'error'); busy(e.currentTarget, false); }
-      };
-    });
-    enhanceTables(body);
-  };
-  let timer;
-  $('#wallet-q', body).oninput = () => { clearTimeout(timer); timer = setTimeout(load, 300); };
-  state.adminReload = load;
-  load();
-}
-async function adminGiftCards(body, params = {}) {
-  let status = params.status || '', q = params.q || '';
-  const labels = { active: ar() ? 'نشطة' : 'Active', redeemed: ar() ? 'اتشحنت' : 'Redeemed',
-    disabled: ar() ? 'موقوفة' : 'Disabled', expired: ar() ? 'منتهية' : 'Expired' };
-  body.innerHTML = adminHead('🎁 ' + t('giftcards'),
-    can('giftcards.manage') ? `<button class="btn sm" id="gc-add">➕ ${ar() ? 'بطاقة جديدة' : 'New card'}</button>` : '') + `
-    <div id="gc-summary"></div>
-    <div class="tabs">${[['', t('all')], ['active', labels.active], ['redeemed', labels.redeemed],
-      ['disabled', labels.disabled], ['expired', labels.expired]]
-      .map(([k, label]) => `<button class="chip ${k === status ? 'active' : ''}" data-gc-status="${k}">${label}</button>`).join('')}</div>
-    <div class="toolbar"><input class="input grow" id="gc-q" value="${esc(q)}" placeholder="🔎 GIFT-XXXX-XXXX"></div>
-    <div id="gc-list"><div class="spinner"></div></div>`;
-  const load = async () => {
-    const d = await api('/api/admin/gift-cards?status=' + encodeURIComponent(status) + '&q=' + encodeURIComponent(q));
-    $('#gc-summary', body).innerHTML = `<div class="flex mb">
-      <span class="chip static">🎁 ${labels.active}: <b>${d.summary.active_count}</b> · ${money(d.summary.active_value)}</span>
-      <span class="chip static">✓ ${labels.redeemed}: <b>${d.summary.redeemed_count}</b></span></div>`;
-    $('#gc-list', body).innerHTML = d.gift_cards.length ? `<div class="card tbl-wrap"><table class="tbl">
-      <tr><th>${ar() ? 'الكود' : 'Code'}</th><th>${ar() ? 'القيمة' : 'Value'}</th><th>${t('status')}</th>
-      <th>${ar() ? 'الانتهاء' : 'Expires'}</th><th>${ar() ? 'اتشحنت بواسطة' : 'Redeemed by'}</th><th></th></tr>
-      ${d.gift_cards.map(g => `<tr><td><b>${esc(g.code)}</b>
-        <button class="link-btn" data-copy-code="${esc(g.code)}">📋</button>
-        ${g.note ? `<div class="small muted">${esc(g.note)}</div>` : ''}</td>
-        <td><b>${money(g.amount)}</b></td>
-        <td><span class="status-pill ${g.display_status === 'active' ? 'st-delivered' : g.display_status === 'redeemed' ? 'st-preparing' : 'st-cancelled'}">${labels[g.display_status] || esc(g.display_status)}</span></td>
-        <td class="small">${g.expires_at ? fmtDate(g.expires_at) : '—'}</td>
-        <td class="small">${esc(g.redeemed_name || '—')}${g.redeemed_at ? `<div class="muted">${fmtDate(g.redeemed_at)}</div>` : ''}</td>
-        <td>${can('giftcards.manage') && g.status !== 'redeemed' ? `<button class="btn ghost sm" data-gc-toggle="${g.id}|${g.status === 'active' ? 'disabled' : 'active'}">
-          ${g.status === 'active' ? (ar() ? 'إيقاف' : 'Disable') : (ar() ? 'تفعيل' : 'Enable')}</button>` : ''}</td></tr>`).join('')}
-      </table></div>` : `<div class="empty"><div class="ic">🎁</div><h3>${t('no_results')}</h3></div>`;
-    $$('[data-copy-code]', body).forEach(b => b.onclick = () => copyText(b.dataset.copyCode, b.dataset.copyCode));
-    $$('[data-gc-toggle]', body).forEach(b => b.onclick = async () => {
-      const [id, st] = b.dataset.gcToggle.split('|');
-      try { await api('/api/admin/gift-cards/' + id, { method: 'PATCH', body: { status: st } });
-        toast(t('saved') + ' ✓', 'success'); load(); }
-      catch (e) { toast(friendlyError(e), 'error'); }
-    });
-    enhanceTables(body);
-  };
-  $$('[data-gc-status]', body).forEach(b => b.onclick = () => {
-    status = b.dataset.gcStatus;
-    $$('[data-gc-status]', body).forEach(x => x.classList.toggle('active', x === b));
-    load();
-  });
-  let timer;
-  $('#gc-q', body).oninput = e => { q = e.target.value; clearTimeout(timer); timer = setTimeout(load, 300); };
-  const addBtn = $('#gc-add', body);
-  if (addBtn) addBtn.onclick = () => {
-    const box = openModal(`<h3>🎁 ${ar() ? 'بطاقة هدية جديدة' : 'New gift card'}</h3>
-      <div class="field"><label>${ar() ? 'القيمة' : 'Value'} *</label>
-        <input class="input" type="number" step="0.01" min="1" id="gc-amount" placeholder="200"></div>
-      <div class="field"><label>${ar() ? 'كود مخصص (اختياري، فاضي = يتولد)' : 'Custom code (optional)'}</label>
-        <input class="input" id="gc-code" maxlength="40" style="text-transform:uppercase"></div>
-      <div class="field"><label>${ar() ? 'تنتهي في (اختياري)' : 'Expires (optional)'}</label>
-        <input class="input" type="datetime-local" id="gc-expires"></div>
-      <div class="field"><label>${t('notes')}</label><input class="input" id="gc-note" maxlength="300"></div>
-      <div class="flex" style="justify-content:flex-end"><button class="btn ghost" data-close>${t('cancel')}</button>
-      <button class="btn" id="gc-save">${t('save')}</button></div>`);
-    $('[data-close]', box).onclick = closeModal;
-    $('#gc-save', box).onclick = async e => {
-      busy(e.currentTarget);
-      try {
-        const exp = $('#gc-expires', box).value;
-        const r = await api('/api/admin/gift-cards', { method: 'POST', body: {
-          amount: Number($('#gc-amount', box).value), code: $('#gc-code', box).value.trim(),
-          expires_at: exp ? new Date(exp).toISOString() : '', note: $('#gc-note', box).value } });
-        closeModal(); toast('🎁 ' + r.gift_card.code, 'success'); load();
-      } catch (err) { toast(friendlyError(err), 'error'); busy(e.currentTarget, false); }
-    };
-  };
-  state.adminReload = load;
-  load();
-}
-async function adminAbandoned(body) {
-  body.innerHTML = adminHead('🛒 ' + t('abandoned'),
-    `<button class="btn ghost sm" id="ab-refresh">↻ ${ar() ? 'تحديث' : 'Refresh'}</button>`) +
-    `<div id="ab-summary"></div><div id="ab-list"><div class="spinner"></div></div>`;
-  const load = async () => {
-    const d = await api('/api/admin/abandoned-carts');
-    $('#ab-summary', body).innerHTML = `<p class="muted small">${ar()
-      ? `سلال حسابات مسجلة غير فارغة من أكتر من ${d.threshold_hours} ساعة، ولسه ما اتواصلناش بعد آخر تحديث لها.`
-      : `Signed-in carts untouched for over ${d.threshold_hours}h with no follow-up since.`}
-      ${d.count ? ' · <b>' + d.count + '</b> · ' + money(d.total_value) : ''}</p>`;
-    $('#ab-list', body).innerHTML = d.carts.length ? `<div class="grid grid-2">${d.carts.map(c => `
-      <div class="card"><div class="spread"><b>${esc(c.name)}</b><b>${money(c.total)}</b></div>
-        <div class="small muted">${esc(c.phone || '')} · ${ar() ? 'منذ' : ''} ${c.age_hours} ${ar() ? 'ساعة' : 'h ago'} · ${fmtDate(c.updated_at)}</div>
-        <div class="small mt">${c.items.map(i => `${esc(ar() ? i.name_ar : (i.name_en || i.name_ar))} × ${i.qty}${i.available ? '' : ' ⚠️'}`).join('، ')}</div>
-        <div class="flex mt">
-          ${c.whatsapp_url ? `<a class="btn success sm" target="_blank" rel="noopener" href="${esc(c.whatsapp_url)}">💬 WhatsApp</a>` : ''}
-          ${c.phone ? `<a class="btn ghost sm" href="tel:${esc(c.phone)}">📞 ${ar() ? 'اتصال' : 'Call'}</a>` : ''}
-          ${can('abandoned.manage') ? `<button class="btn ghost sm" data-ab-contacted="${c.user_id}">✓ ${ar() ? 'تم التواصل' : 'Contacted'}</button>` : ''}
-        </div></div>`).join('')}</div>`
-      : `<div class="empty"><div class="ic">🛒</div><h3>${ar() ? 'مفيش سلال متروكة دلوقتي' : 'No abandoned carts right now'}</h3></div>`;
-    $$('[data-ab-contacted]', body).forEach(b => b.onclick = async () => {
-      try { await api('/api/admin/abandoned-carts/' + b.dataset.abContacted + '/contacted', { method: 'POST', body: {} });
-        toast(t('saved') + ' ✓', 'success'); pollAdminLive(); load(); }
-      catch (e) { toast(friendlyError(e), 'error'); }
-    });
-  };
-  $('#ab-refresh', body).onclick = load;
-  state.adminReload = load;
-  load();
-}
-async function adminShifts(body) {
-  const today = new Date().toISOString().slice(0, 10);
-  const monthAgo = new Date(Date.now() - 29 * 86400e3).toISOString().slice(0, 10);
-  body.innerHTML = adminHead('🕐 ' + t('shifts')) + `
-    <div class="toolbar"><label>${t('from')} <input class="input" type="date" id="sh-from" value="${monthAgo}" style="width:auto"></label>
-    <label>${t('to')} <input class="input" type="date" id="sh-to" value="${today}" style="width:auto"></label>
-    <button class="btn sm" id="sh-load">${t('apply')}</button>
-    <a class="btn ghost sm" id="sh-export" href="/api/admin/shifts/export">⬇️ CSV</a></div>
-    <div id="sh-body"><div class="spinner"></div></div>`;
-  const load = async () => {
-    const from = $('#sh-from', body).value, to = $('#sh-to', body).value;
-    $('#sh-export', body).href = '/api/admin/shifts/export?from=' + from + '&to=' + to;
-    const d = await api('/api/admin/shifts?from=' + from + '&to=' + to);
-    $('#sh-body', body).innerHTML = `
-      <div class="card mb"><h3>🟢 ${ar() ? 'حاضرين دلوقتي' : 'Present now'} (${d.present.length})</h3>
-        ${d.present.length ? d.present.map(r => `<div class="spread small wallet-tx">
-          <span><b>${esc(r.user_name || '—')}</b> <span class="muted">${ar() ? 'من' : 'since'} ${fmtDate(r.started_at)} · ${r.hours} ${ar() ? 'ساعة' : 'h'}</span></span>
-          ${can('shifts.manage') ? `<button class="btn ghost sm" data-sh-close="${r.id}">${ar() ? 'إغلاق الوردية' : 'Close shift'}</button>` : ''}
-          </div>`).join('') : `<p class="muted small">${ar() ? 'محدش حاضر دلوقتي.' : 'Nobody is clocked in.'}</p>`}</div>
-      <div class="grid grid-2" style="align-items:start">
-        <div class="card"><h3>${ar() ? 'ساعات كل موظف في الفترة' : 'Hours per staff member'}</h3>
-          ${d.totals.length ? d.totals.map(x => `<div class="spread small wallet-tx">
-            <span><b>${esc(x.user_name || '—')}</b> <span class="muted">${x.shifts} ${ar() ? 'وردية' : 'shifts'}</span></span>
-            <b>${x.hours} ${ar() ? 'ساعة' : 'h'}</b></div>`).join('') : `<p class="muted small">${t('no_results')}</p>`}</div>
-        <div class="card tbl-wrap"><table class="tbl">
-          <tr><th>${t('name')}</th><th>${ar() ? 'البداية' : 'Start'}</th><th>${ar() ? 'النهاية' : 'End'}</th><th>${ar() ? 'ساعات' : 'Hours'}</th></tr>
-          ${d.shifts.slice(0, 100).map(r => `<tr><td><b>${esc(r.user_name || '—')}</b>
-            ${r.note ? `<div class="small muted">${esc(r.note)}</div>` : ''}</td>
-            <td class="small">${fmtDate(r.started_at)}</td>
-            <td class="small">${r.ended_at ? fmtDate(r.ended_at) : '🟢 ' + (ar() ? 'شغالة' : 'open')}</td>
-            <td>${r.hours}</td></tr>`).join('') || `<tr><td colspan="4" class="muted">${t('no_results')}</td></tr>`}
-        </table></div>
-      </div>`;
-    $$('[data-sh-close]', body).forEach(b => b.onclick = async () => {
-      if (!await confirmDialog(ar() ? 'إغلاق وردية الموظف دلوقتي؟' : 'Close this shift now?')) return;
-      try { await api('/api/admin/shifts/' + b.dataset.shClose + '/close', { method: 'POST', body: {} });
-        toast(t('saved') + ' ✓', 'success'); pollAdminLive(); load(); }
-      catch (e) { toast(friendlyError(e), 'error'); }
-    });
-    enhanceTables(body);
-  };
-  $('#sh-load', body).onclick = load;
-  state.adminReload = load;
-  load();
 }
 
 async function adminReservations(body, params = {}) {
@@ -2878,10 +2522,6 @@ function bindAdminTools(app) {
             `<a href="#/admin/reservations?q=${encodeURIComponent(r.code)}"><b>${esc(r.code)}</b><small>${esc(r.customer_name)} · ${r.guests} ${ar() ? 'أفراد' : 'guests'} · ${fmtDate(r.reserved_at)}</small></a>`)) +
           group('🎉 ' + t('catering'), (d.catering || []).map(c =>
             `<a href="#/admin/catering?q=${encodeURIComponent(c.code)}"><b>${esc(c.code)}</b><small>${esc(c.customer_name)} · ${c.guests} ${ar() ? 'أفراد' : 'guests'} · ${fmtDate(c.event_date)}</small></a>`)) +
-          group('🎁 ' + t('giftcards'), (d.gift_cards || []).map(g =>
-            `<a href="#/admin/giftcards?q=${encodeURIComponent(g.code)}"><b>${esc(g.code)}</b><small>${money(g.amount)} · ${esc(g.status)}</small></a>`)) +
-          group('🛒 ' + t('abandoned'), (d.abandoned_carts || []).map(c =>
-            `<a href="#/admin/abandoned"><b>${esc(c.name)}</b><small>${esc(c.phone || '')} · ${money(c.total)}</small></a>`)) +
           group('👥 ' + t('customers'), d.customers.map(c =>
             `<a href="#/admin/customers?q=${encodeURIComponent(c.phone || c.name)}"><b>${esc(c.name)}</b><small>${esc(c.phone || c.email || '')}</small></a>`)) ||
           `<div class="asr-empty">${t('no_results')}</div>`;
@@ -2923,11 +2563,6 @@ async function adminDashboard(body) {
       ${stat('👥', t('customers'), d.customers)}
       ${stat('✅', t('completed') + ' / ' + t('cancelled'), d.completed_orders + ' / ' + d.cancelled_orders)}
     </div>
-    ${(d.wallet_liability != null || d.present_staff != null) ? `<div class="flex mt">
-      ${d.wallet_liability != null ? `<a class="chip static" href="#/admin/wallet">👛 ${arL ? 'التزامات المحافظ' : 'Wallet liability'}: <b>${money(d.wallet_liability)}</b></a>` : ''}
-      ${d.gift_cards_active != null ? `<a class="chip static" href="#/admin/giftcards">🎁 ${arL ? 'بطاقات هدايا نشطة' : 'Active gift cards'}: <b>${d.gift_cards_active}</b></a>` : ''}
-      ${d.present_staff != null ? `<a class="chip static" href="#/admin/shifts">🕐 ${arL ? 'حاضرين دلوقتي' : 'Present now'}: <b>${d.present_staff}</b></a>` : ''}
-    </div>` : ''}
     ${(() => { const a = d.attention || {};
       const items = [
         a.late_orders ? ['#/admin/orders?filter=late', a.late_orders, arL ? 'طلب متأخر عن وقته' : 'late orders'] : null,
@@ -2936,8 +2571,6 @@ async function adminDashboard(body) {
         a.new_catering ? ['#/admin/catering?status=new', a.new_catering, arL ? 'طلب مناسبة جديد' : 'new catering requests'] : null,
         a.pending_payments ? ['#/admin/payments', a.pending_payments, arL ? 'إثبات دفع بانتظار المراجعة' : 'payment proofs to review'] : null,
         a.pending_reviews ? ['#/admin/reviews', a.pending_reviews, arL ? 'تقييم بانتظار المراجعة' : 'reviews to moderate'] : null,
-        a.abandoned_carts ? ['#/admin/abandoned', a.abandoned_carts, arL ? 'سلة متروكة تستاهل متابعة' : 'abandoned carts to follow up'] : null,
-        a.partially_paid ? ['#/admin/orders?filter=payment_pending', a.partially_paid, arL ? 'طلب مدفوع جزئيًا' : 'partially paid orders'] : null,
         a.low_stock ? ['#/admin/products?stock=low', a.low_stock, arL ? 'صنف مخزونه منخفض' : 'items low on stock'] : null,
         a.out_of_stock ? ['#/admin/products?stock=out', a.out_of_stock, arL ? 'صنف نافد' : 'items out of stock'] : null,
       ].filter(Boolean);
@@ -3068,7 +2701,7 @@ async function adminOrders(body, params = {}) {
         <td>${esc(o.customer_name)}<div class="small muted">${esc(o.phone)}</div></td>
         <td>${esc(state.lang === 'ar' ? o.branch_name_ar : o.branch_name_en)}<div class="small muted">${o.fulfillment === 'delivery' ? '🛵' : '🏪'}</div></td>
         <td>${statusPill(o.status)}</td>
-        <td>${esc(state.lang === 'ar' ? o.payment_name_ar : o.payment_name_en)}<div class="small muted">${esc(payStatusLabel(o.payment_status))}${o.due_amount > 0 ? ' · ' + (ar() ? 'متبقي' : 'due') + ' ' + money(o.due_amount) : ''}</div></td>
+        <td>${esc(state.lang === 'ar' ? o.payment_name_ar : o.payment_name_en)}<div class="small muted">${esc(o.payment_status)}</div></td>
         <td><b>${money(o.total)}</b></td><td class="small">${fmtDate(o.created_at)}</td>
         <td><div class="flex" style="flex-wrap:nowrap">
           ${can('orders.manage') && o.status === 'new' ? `<button class="btn sm" data-quick-status="confirmed" data-order-id="${o.id}">✓</button>` : ''}
@@ -3125,14 +2758,8 @@ async function adminOrders(body, params = {}) {
 
   const moveOrder = async (order, nextStatus) => {
     if (!nextStatus || nextStatus === order.status) return;
-    const payload = { status: nextStatus };
-    if (nextStatus === 'delivered' && order.fulfillment === 'delivery' && !order.delivery_code_used_at) {
-      const code = prompt(ar() ? 'اكتب رمز التسليم (4 أرقام) من العميل:' : 'Enter the 4-digit delivery code:');
-      if (!code) { load(); return; }
-      payload.delivery_code = code.trim();
-    }
     try {
-      await api('/api/admin/orders/' + order.id, { method: 'PATCH', body: payload });
+      await api('/api/admin/orders/' + order.id, { method: 'PATCH', body: { status: nextStatus } });
       toast(t('saved') + ' ✓', 'success'); pollAdminLive(); load();
     } catch (e) { toast(friendlyError(e), 'error'); load(); }
   };
@@ -3232,41 +2859,11 @@ function orderDetailModal(o, staffList, reload) {
         ${o.lat && o.lng ? `<a class="small" target="_blank" rel="noopener" href="https://maps.google.com/?q=${o.lat},${o.lng}">🗺️ ${state.lang === 'ar' ? 'موقع العميل' : 'Customer location'}</a>` : ''}
         ${o.notes ? `<div class="small">📝 ${esc(o.notes)}</div>` : ''}</div>
       <div><b>💳 ${esc(state.lang === 'ar' ? o.payment_name_ar : o.payment_name_en)}</b>
-        <div class="small">${t('status')}: ${esc(payStatusLabel(o.payment_status))}${o.due_amount > 0 ? ' · ' + (ar() ? 'متبقي' : 'due') + ' ' + money(o.due_amount) : ''}</div>
+        <div class="small">${t('status')}: ${esc(o.payment_status)}</div>
         ${o.payment_proof ? `<a class="small" target="_blank" rel="noopener" href="/api/admin/proof/${esc(o.payment_proof)}">🧾 ${t('proof')}</a>` : ''}
         ${o.assigned_name ? `<div class="small">🧑‍💼 ${esc(o.assigned_name)}</div>` : ''}</div>
     </div>
-    ${canManage && o.delivery_code && o.fulfillment === 'delivery'
-      ? `<div class="delivery-code-box mt"><span>🔑 ${ar() ? 'رمز التسليم (للإدارة بس)' : 'Delivery code (admin only)'}</span>
-         <b>${esc(o.delivery_code)}</b>
-         <small>${o.delivery_code_used_at ? (ar() ? 'اتستخدم عند التسليم' : 'Used on delivery') : (ar() ? 'العميل هيديه لموظف التوصيل عند الاستلام' : 'The customer gives it to the driver on receipt')}</small></div>` : ''}
     <h4 class="mt">${t('order_details')}</h4>${orderItemsHtml(o)}${orderTotalsHtml(o)}
-    ${(can('payments.view') || can('payments.manage') || can('payments.refund')) ? `<div class="card mt" style="box-shadow:none">
-      <h4>💳 ${ar() ? 'المدفوع والمتبقي' : 'Payments'}</h4>
-      <div class="totals">
-        <div><span>${ar() ? 'مدفوع خارجي' : 'Paid'}</span><b>${money(o.paid_amount || 0)}</b></div>
-        ${o.wallet_used ? `<div><span>👛 ${ar() ? 'من المحفظة' : 'From wallet'}</span><b>${money(o.wallet_used)}</b></div>` : ''}
-        ${o.refunded_amount ? `<div><span>↩️ ${ar() ? 'مسترد' : 'Refunded'}</span><b>${money(o.refunded_amount)}</b></div>` : ''}
-        <div><span>${ar() ? 'المتبقي' : 'Still due'}</span><b>${money(o.due_amount ?? o.total)}</b></div>
-      </div>
-      ${(o.payments || []).map(pm => `<div class="spread small wallet-tx">
-        <span>${pm.kind === 'refund' ? '↩️' : '💳'} ${esc(ar() ? pm.method_name_ar : (pm.method_name_en || pm.method_name_ar))}
-          <span class="muted">${esc(payStatusLabel(pm.status) || pm.status)} · ${fmtDate(pm.created_at)}${pm.reason ? ' · ' + esc(pm.reason) : ''}</span></span>
-        <b>${money(pm.amount)}</b></div>`).join('')}
-      ${can('payments.manage') && o.status !== 'cancelled' && (o.due_amount ?? 0) > 0 ? `
-      <div class="flex mt"><input class="input" type="number" step="0.01" min="0" id="od-pay-amount"
-        placeholder="${ar() ? 'مبلغ دفعة' : 'Payment amount'}" style="max-width:150px">
-        <select class="input" id="od-pay-method" style="width:auto">
-          ${state.paymentMethods.map(m => `<option value="${esc(m.code)}">${esc(ar() ? m.name_ar : m.name_en)}</option>`).join('')}
-          <option value="cash">${ar() ? 'كاش' : 'Cash'}</option></select>
-        <button class="btn sm" id="od-pay-add">➕ ${ar() ? 'تسجيل دفعة' : 'Record payment'}</button></div>` : ''}
-      ${can('payments.refund') && ((o.paid_amount || 0) + (o.wallet_used || 0) - (o.refunded_amount || 0)) > 0 ? `
-      <div class="flex mt"><input class="input" type="number" step="0.01" min="0" id="od-refund-amount"
-        placeholder="${ar() ? 'مبلغ الاسترداد' : 'Refund amount'}" style="max-width:150px">
-        <input class="input" id="od-refund-reason" placeholder="${ar() ? 'سبب الاسترداد (لازم)' : 'Refund reason (required)'}" style="flex:1">
-        ${o.user_id ? `<label class="check"><input type="checkbox" id="od-refund-wallet"> 👛 ${ar() ? 'للمحفظة' : 'To wallet'}</label>` : ''}
-        <button class="btn danger sm" id="od-refund-add">↩️ ${ar() ? 'استرداد' : 'Refund'}</button></div>` : ''}
-    </div>` : ''}
     ${statusOptions.length && !['delivered', 'cancelled'].includes(o.status) ? `
     <div class="grid grid-2 mt">
       <div class="field"><label>${t('status')}</label><select class="input" id="od-status">
@@ -3275,8 +2872,8 @@ function orderDetailModal(o, staffList, reload) {
         <select class="input" id="od-assign"><option value="">—</option>
         ${staffList.map(u => `<option value="${u.id}" ${o.assigned_to === u.id ? 'selected' : ''}>${esc(u.name)} (${esc(u.roles.map(r => state.lang === 'ar' ? r.name_ar : r.name_en).join('، '))})</option>`).join('')}</select></div>` : ''}
       ${can('payments.manage') ? `<div class="field"><label>${t('payment')} — ${t('status')}</label>
-        <select class="input" id="od-payment">${['unpaid', 'proof_submitted', 'paid', 'failed'].map(st =>
-          `<option value="${st}" ${st === o.payment_status ? 'selected' : ''}>${payStatusLabel(st)}</option>`).join('')}</select></div>` : ''}
+        <select class="input" id="od-payment">${['unpaid', 'proof_submitted', 'paid', 'failed', 'refunded'].map(st =>
+          `<option value="${st}" ${st === o.payment_status ? 'selected' : ''}>${st}</option>`).join('')}</select></div>` : ''}
       <div class="field"><label>${state.lang === 'ar' ? 'سبب الإلغاء (عند الإلغاء)' : 'Cancellation reason (if cancelling)'}</label>
         <input class="input" id="od-cancel" value="${esc(o.cancel_reason || '')}"></div>
     </div>
@@ -3299,23 +2896,6 @@ function orderDetailModal(o, staffList, reload) {
   if (copyCodeBtn) copyCodeBtn.onclick = () => copyText(o.code, o.code);
   const copyBtn = $('#od-copy-phone', box);
   if (copyBtn) copyBtn.onclick = () => copyText(o.phone, o.phone);
-  const payBtn = $('#od-pay-add', box);
-  if (payBtn) payBtn.onclick = async () => {
-    try {
-      const r = await api('/api/admin/orders/' + o.id + '/payments', { method: 'POST', body: {
-        amount: Number($('#od-pay-amount', box).value), method: $('#od-pay-method', box).value } });
-      closeModal(); toast('💳 ' + payStatusLabel(r.order.payment_status), 'success'); pollAdminLive(); reload();
-    } catch (e) { toast(friendlyError(e), 'error'); }
-  };
-  const refundBtn = $('#od-refund-add', box);
-  if (refundBtn) refundBtn.onclick = async () => {
-    try {
-      const r = await api('/api/admin/orders/' + o.id + '/refund', { method: 'POST', body: {
-        amount: Number($('#od-refund-amount', box).value), reason: $('#od-refund-reason', box).value,
-        to_wallet: $('#od-refund-wallet', box)?.checked || false } });
-      closeModal(); toast('↩️ ' + payStatusLabel(r.order.payment_status), 'success'); pollAdminLive(); reload();
-    } catch (e) { toast(friendlyError(e), 'error'); }
-  };
   $('#od-invoice', box).onclick = () => showInvoice(o);
   const labelBtn = $('#od-label', box);
   if (labelBtn) labelBtn.onclick = () => showKitchenLabel(o);
@@ -3327,15 +2907,6 @@ function orderDetailModal(o, staffList, reload) {
       const assign = $('#od-assign', box); if (assign) payload.assigned_to = assign.value;
       const pay = $('#od-payment', box); if (pay) payload.payment_status = pay.value;
       const internal = $('#od-internal', box); if (internal) payload.internal_notes = internal.value;
-      if (payload.status === 'delivered' && o.fulfillment === 'delivery' && !o.delivery_code_used_at) {
-        const code = prompt(ar() ? 'اكتب رمز التسليم من العميل، أو سيبه فاضي للتجاوز الموثق:' : 'Enter delivery code, or leave empty for a documented override:');
-        if (code && code.trim()) payload.delivery_code = code.trim();
-        else if (canManage) {
-          const reason = prompt(ar() ? 'سبب تجاوز رمز التسليم (هيتسجل):' : 'Override reason (will be logged):');
-          if (!reason || !reason.trim()) { busy(saveBtn, false); return; }
-          payload.delivery_override = true; payload.note = reason.trim();
-        } else { busy(saveBtn, false); return; }
-      }
       await api('/api/admin/orders/' + o.id, { method: 'PATCH', body: payload });
       closeModal(); toast(t('saved') + ' ✓', 'success'); reload();
     } catch (e) { toast(friendlyError(e), 'error'); busy(saveBtn, false); }
@@ -3736,17 +3307,17 @@ async function adminCustomers(body, params = {}) {
     const { customers } = await api('/api/admin/customers?q=' + encodeURIComponent($('#cu-q').value) +
       (segment ? '&segment=' + segment : ''));
     $('#cu-list').innerHTML = customers.length ? `<div class="card tbl-wrap"><table class="tbl">
-      <tr><th>${t('name')}</th><th>${t('phone')}</th><th>${t('orders')}</th><th>${state.lang === 'ar' ? 'إجمالي المشتريات' : 'Total spent'}</th><th>⭐</th><th>👛</th><th>${t('status')}</th><th></th></tr>
+      <tr><th>${t('name')}</th><th>${t('phone')}</th><th>${t('orders')}</th><th>${state.lang === 'ar' ? 'إجمالي المشتريات' : 'Total spent'}</th><th>⭐</th><th>${t('status')}</th><th></th></tr>
       ${customers.map(u => `<tr><td><b>${esc(u.name)}</b><div class="small muted">${esc(u.email || '')}</div></td>
         <td>${esc(u.phone || '')}${u.tags ? `<div class="small muted">🏷️ ${esc(u.tags)}</div>` : ''}</td><td>${u.orders_count}
-          ${u.last_order_at ? `<div class="small muted">${fmtDate(u.last_order_at)}</div>` : ''}</td><td>${money(u.total_spent)}</td><td>${u.points}</td><td>${money(u.wallet_balance || 0)}</td>
+          ${u.last_order_at ? `<div class="small muted">${fmtDate(u.last_order_at)}</div>` : ''}</td><td>${money(u.total_spent)}</td><td>${u.points}</td>
         <td>${u.is_active ? '<span class="tag new">✓</span>' : '<span class="tag sale">⛔</span>'}</td>
         <td><button class="btn ghost sm" data-customer="${u.id}">${state.lang === 'ar' ? 'التفاصيل' : 'Details'}</button></td></tr>`).join('')}
       </table></div>` : `<div class="empty"><div class="ic">👥</div><h3>${t('no_results')}</h3></div>`;
     $$('[data-customer]', body).forEach(b => b.onclick = async () => {
       const { customer: u } = await api('/api/admin/customers/' + b.dataset.customer);
       const box = openModal(`<h3>👤 ${esc(u.name)}</h3>
-        <p class="muted">${esc(u.email || '')} · ${esc(u.phone || '')} · ⭐ ${u.points} ${t('points')} · 👛 ${money(u.wallet_balance || 0)}<br>
+        <p class="muted">${esc(u.email || '')} · ${esc(u.phone || '')} · ⭐ ${u.points} ${t('points')}<br>
         ${state.lang === 'ar' ? 'مسجل منذ' : 'Registered'}: ${fmtDate(u.created_at)}</p>
         <h4>📍 ${t('addresses')}</h4>
         ${u.addresses.map(a => `<p class="small">• ${esc(a.label)}: ${esc([a.city, a.area, a.street, a.building].filter(Boolean).join('، '))}</p>`).join('') || '<p class="muted small">—</p>'}
@@ -3754,10 +3325,6 @@ async function adminCustomers(body, params = {}) {
         ${u.orders.slice(0, 10).map(o => `<div class="spread small" style="padding:.3rem 0;border-bottom:1px dashed var(--border)">
           <span><b>${esc(o.code)}</b> ${statusPill(o.status)}</span><b>${money(o.total)}</b></div>`).join('') || '<p class="muted small">—</p>'}
         ${u.tags ? `<p class="small">🏷️ ${esc(u.tags)}</p>` : ''}
-        ${(u.wallet_transactions || []).length ? `<h4 class="mt">👛 ${ar() ? 'آخر حركات المحفظة' : 'Recent wallet activity'}</h4>
-          ${u.wallet_transactions.slice(0, 10).map(x => `<div class="spread small wallet-tx">
-            <span>${esc(x.reason || x.kind)} <span class="muted">${fmtDate(x.created_at)}</span></span>
-            <b>${x.amount >= 0 ? '+' : ''}${money(x.amount)}</b></div>`).join('')}` : ''}
         ${can('customers.manage') ? `<div class="field mt"><label>${state.lang === 'ar' ? 'ملاحظات داخلية (لا يراها العميل)' : 'Internal notes (hidden from customer)'}</label>
           <textarea class="input" id="cu-notes">${esc(u.admin_notes || '')}</textarea></div>
         <div class="field"><label>${ar() ? 'وسوم داخلية (افصل بفاصلة)' : 'Internal tags (comma separated)'}</label>
@@ -3805,7 +3372,7 @@ async function adminStaff(body) {
     <tr><th>${t('name')}</th><th>${t('roles')}</th><th>${state.lang === 'ar' ? 'آخر دخول' : 'Last login'}</th>
     <th>${state.lang === 'ar' ? 'طلبات عالجها' : 'Orders handled'}</th><th>${state.lang === 'ar' ? 'عمليات' : 'Actions'}</th><th>${t('status')}</th><th></th></tr>
     ${staff.map(u => `<tr><td><b>${esc(u.name)}</b><div class="small muted">${esc(u.email || '')} · ${esc(u.phone || '')}</div></td>
-      <td>${u.roles.map(r => `<span class="tag feat">${esc(state.lang === 'ar' ? r.name_ar : r.name_en)}</span>`).join(' ')}${u.open_shift ? ` <span class="tag new">🟢 ${ar() ? 'حاضر' : 'Present'}</span>` : ''}</td>
+      <td>${u.roles.map(r => `<span class="tag feat">${esc(state.lang === 'ar' ? r.name_ar : r.name_en)}</span>`).join(' ')}</td>
       <td class="small">${u.last_login_at ? fmtDate(u.last_login_at) : '—'}</td>
       <td>${u.handled_orders}</td><td>${u.activity_count}</td>
       <td>${u.is_active ? '<span class="tag new">✓</span>' : '<span class="tag sale">⛔</span>'}</td>
@@ -3918,8 +3485,8 @@ async function adminPayments(body) {
     <div class="card tbl-wrap"><table class="tbl">
     <tr><th>${t('order_code')}</th><th>${t('name')}</th><th>${t('payment')}</th><th>${t('total')}</th><th>${t('status')}</th><th>${t('proof')}</th><th>${state.lang === 'ar' ? 'الوقت' : 'Time'}</th></tr>
     ${payments.map(p => `<tr><td><b>${esc(p.order_code)}</b></td><td>${esc(p.customer_name)}<div class="small muted">${esc(p.phone)}</div></td>
-      <td>${p.kind === 'refund' ? '↩️ ' : ''}${esc(p.method)}${p.reason ? `<div class="small muted">${esc(p.reason)}</div>` : ''}</td><td>${money(p.amount)}</td>
-      <td><span class="status-pill ${p.status === 'paid' ? 'st-delivered' : p.status === 'proof_submitted' ? 'st-preparing' : 'st-new'}">${esc(payStatusLabel(p.status) || p.status)}</span></td>
+      <td>${esc(p.method)}</td><td>${money(p.amount)}</td>
+      <td><span class="status-pill ${p.status === 'paid' ? 'st-delivered' : p.status === 'proof_submitted' ? 'st-preparing' : 'st-new'}">${esc(p.status)}</span></td>
       <td>${p.proof ? `<a target="_blank" rel="noopener" href="/api/admin/proof/${esc(p.proof)}">🧾</a>` : '—'}</td>
       <td class="small">${fmtDate(p.created_at)}</td></tr>`).join('') || `<tr><td colspan="7" class="center muted">${t('no_results')}</td></tr>`}
     </table></div>
@@ -4033,11 +3600,6 @@ async function adminReports(body) {
           <span class="chip static">🎟️ ${ar() ? 'استخدام كوبونات' : 'Coupon uses'}: ${d.coupons?.uses || 0} · ${money(d.coupons?.discount_total || 0)}</span>
           <span class="chip static">⭐ ${ar() ? 'نقاط اكتُسبت' : 'Points earned'}: ${d.points?.earned || 0} · ${ar() ? 'استُبدلت' : 'redeemed'}: ${d.points?.redeemed || 0}</span>
           <span class="chip static">🎁 ${ar() ? 'إحالات' : 'Referrals'}: ${d.referrals?.invited || 0} · ${ar() ? 'أكملوا' : 'completed'}: ${d.referrals?.completed || 0} · ${ar() ? 'نقاطها' : 'points'}: ${d.referrals?.points_granted || 0}</span>
-          <span class="chip static">🕐 ${t('happy_hour')}: ${money(d.summary.happy_discounts || 0)}</span>
-          <span class="chip static">👛 ${ar() ? 'من المحافظ' : 'Wallet used'}: ${money(d.summary.wallet_used || d.wallet?.used_in_period || 0)} · ${ar() ? 'التزامات حالية' : 'liability now'}: ${money(d.wallet?.liability || 0)}</span>
-          <span class="chip static">↩️ ${ar() ? 'استردادات' : 'Refunds'}: ${money(d.summary.refunds || 0)} · ${ar() ? 'صافي الإيراد' : 'net revenue'}: ${money(d.summary.net_revenue ?? d.summary.revenue)}</span>
-          <span class="chip static">🎁 ${t('giftcards')}: ${d.gift_cards?.active_count || 0} ${ar() ? 'نشطة' : 'active'} · ${money(d.gift_cards?.active_value || 0)}</span>
-          <span class="chip static">🕐 ${t('shifts')}: ${d.shifts?.total_hours || 0} ${ar() ? 'ساعة في الفترة' : 'hours in period'}</span>
         </div>
         <div class="grid grid-2 mt">
           <div><h4>🕐 ${ar() ? 'أفضل أوقات' : 'Best hours'}</h4>
@@ -4167,27 +3729,6 @@ async function adminSettings(body) {
         ${C('require_email_verification', state.lang === 'ar' ? 'اشتراط تأكيد البريد للدخول' : 'Require email verification')}
         ${C('reviews_auto_approve', state.lang === 'ar' ? 'نشر التقييمات تلقائيًا' : 'Auto-approve reviews')}
       </div></div>
-      <div class="card mb"><h3>👛 ${ar() ? 'المحفظة وبطاقات الهدايا والساعة السعيدة' : 'Wallet, gift cards & happy hour'}</h3><div class="form-grid">
-        ${C('wallet_enabled', ar() ? 'محفظة العميل' : 'Customer wallet')}
-        ${C('gift_cards_enabled', ar() ? 'شحن بطاقات الهدايا' : 'Gift card redemption')}
-        ${F('abandoned_cart_hours', ar() ? 'السلة متروكة بعد (ساعة، 0 = فورًا)' : 'Abandoned cart after (hours, 0 = immediately)', 'number')}
-        ${C('happy_enabled', ar() ? 'الساعة السعيدة (خصم تلقائي)' : 'Happy hour (automatic discount)')}
-        ${F('happy_days', ar() ? 'أيام الساعة السعيدة (0 الأحد … 6 السبت، افصل بفاصلة)' : 'Happy days (0 Sun … 6 Sat, comma separated)')}
-        ${F('happy_from', ar() ? 'تبدأ الساعة' : 'Starts at', 'time')}
-        ${F('happy_to', ar() ? 'تنتهي الساعة' : 'Ends at', 'time')}
-        <div class="field"><label>${ar() ? 'نوع الخصم' : 'Discount type'}</label>
-          <select class="input" name="happy_type">
-            <option value="percent" ${s.happy_type !== 'fixed' ? 'selected' : ''}>${ar() ? 'نسبة %' : 'Percent %'}</option>
-            <option value="fixed" ${s.happy_type === 'fixed' ? 'selected' : ''}>${ar() ? 'قيمة ثابتة' : 'Fixed amount'}</option>
-          </select></div>
-        ${F('happy_value', ar() ? 'قيمة الخصم (نسبة أو جنيه)' : 'Discount value', 'number')}
-        ${F('happy_min_order', ar() ? 'أقل طلب للخصم (0 = بلا حد)' : 'Minimum order (0 = none)', 'number')}
-        ${F('happy_max_discount', ar() ? 'أقصى خصم (0 = بلا سقف)' : 'Max discount (0 = no cap)', 'number')}
-        ${C('happy_stack_coupon', ar() ? 'الجمع بين الساعة السعيدة والكوبون' : 'Stack happy hour with coupon')}
-      </div>
-      <p class="small muted">${ar()
-        ? 'الساعة السعيدة معطلة افتراضيًا حتى تفعّلها. من غير جمع مع الكوبون، النظام يطبق الخصم الأكبر بس عشان العميل ما يخسرش. التوقيت بتوقيت المطعم.'
-        : 'Happy hour is off by default until you enable it. Without stacking, the bigger of coupon or happy hour applies. Times use the restaurant timezone.'}</p></div>
       <div class="card mb"><h3>🔎 SEO & ${state.lang === 'ar' ? 'السياسات' : 'Policies'}</h3><div class="form-grid">
         ${F('seo_title_ar', 'SEO Title', 'text', true)}${F('seo_desc_ar', 'SEO Description', 'textarea', true)}
         ${F('privacy_ar', t('privacy') + ' (عربي)', 'textarea', true)}${F('privacy_en', t('privacy') + ' (EN)', 'textarea', true)}

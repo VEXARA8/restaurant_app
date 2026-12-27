@@ -113,14 +113,27 @@ const IMG_FALLBACK = 'data:image/svg+xml;utf8,' + encodeURIComponent('<svg xmlns
 const imgTag = (src, alt, cls = '') => `<img class="${cls}" src="${esc(src || IMG_FALLBACK)}" alt="${esc(alt || '')}" loading="lazy" onerror="this.onerror=null;this.src='${IMG_FALLBACK}'">`;
 
 function csrf() { const m = document.cookie.match(/(?:^|;\s*)csrf=([^;]+)/); return m ? decodeURIComponent(m[1]) : ''; }
+const genericError = () => state.lang === 'ar' ? 'حدث خطأ غير متوقع، حاول مرة أخرى' : 'Something went wrong, please try again';
+/* Never show raw technical/foreign-language errors to the user */
+function friendlyError(e) {
+  const msg = String((e && e.message) || '').trim();
+  const hasArabic = /[\u0600-\u06FF]/.test(msg);
+  if (msg && ((state.lang === 'ar' && hasArabic) || (state.lang === 'en' && !hasArabic))) return msg;
+  return genericError();
+}
 async function api(path, opts = {}) {
-  const res = await fetch(path, {
-    method: opts.method || 'GET',
-    headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf(), ...(opts.headers || {}) },
-    body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
-  });
+  let res;
+  try {
+    res = await fetch(path, {
+      method: opts.method || 'GET',
+      headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf(), ...(opts.headers || {}) },
+      body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
+    });
+  } catch {
+    throw new Error(state.lang === 'ar' ? 'تعذر الاتصال بالخادم، تحقق من الإنترنت وحاول مرة أخرى' : 'Could not reach the server, check your connection and try again');
+  }
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || 'حدث خطأ، حاول مرة أخرى');
+  if (!res.ok) throw new Error(data.error || genericError());
   return data;
 }
 function toast(msg, type = '') {
@@ -253,12 +266,12 @@ function renderShell() {
   const navLink = (href, label) => `<a href="${href}" class="${route === href ? 'active' : ''}">${label}</a>`;
   $('#header').innerHTML = `<div class="container header-in">
     <a class="logo" href="#/">${s.logo ? `<img src="${esc(s.logo)}" alt="">` : '<span class="mark">🍽️</span>'}
-      <span>${esc(S('restaurant_name'))}<small>${esc(S('tagline'))}</small></span></a>
+      <span class="logo-text">${esc(S('restaurant_name'))}<small>${esc(S('tagline'))}</small></span></a>
     <nav class="main">
       ${navLink('#/', t('home'))}${navLink('#/menu', t('menu'))}${navLink('#/menu?sale=1', t('offers'))}${navLink('#/track', t('track'))}
       ${isStaffUser() ? navLink('#/admin', '⚙️ ' + t('admin')) : ''}
     </nav>
-    <div class="flex" style="margin-inline-start:auto">
+    <div class="header-actions">
       <button class="icon-btn" id="lang-btn" title="Language">${state.lang === 'ar' ? 'EN' : 'ع'}</button>
       <button class="icon-btn" id="theme-btn" title="Theme">${state.theme === 'dark' ? '☀️' : '🌙'}</button>
       <a class="icon-btn" href="${state.user ? '#/account' : '#/login'}" title="${t('account')}">👤</a>
@@ -310,8 +323,8 @@ function productCard(p) {
       <a href="#/product/${p.id}"><h3>${esc(L(p, 'name'))}</h3></a>
       ${p.rating ? `<div class="small"><span class="stars">${stars(p.rating)}</span> ${p.rating} (${p.rating_count})</div>` : ''}
       <p class="desc">${esc(L(p, 'desc'))}</p>
-      <div class="small muted">⏱️ ${p.prep_minutes} ${t('prep')}${p.sold ? ` · 🔥 ${p.sold} ${state.lang === 'ar' ? 'طلب' : 'orders'}` : ''}</div>
-      <div class="spread" style="margin-top:auto">
+      <div class="small muted meta-row">⏱️ ${p.prep_minutes} ${t('prep')}${p.sold ? ` · 🔥 ${p.sold} ${state.lang === 'ar' ? 'طلب' : 'orders'}` : ''}</div>
+      <div class="spread price-row">
         <span class="price">${money(p.price)}${p.compare_price > p.price ? `<del>${money(p.compare_price)}</del>` : ''}</span>
         <button class="btn sm" data-quick-add="${p.id}" ${out ? 'disabled' : ''}>${out ? t('sold_out') : '🛒 ' + t('add_cart')}</button>
       </div>
@@ -332,7 +345,7 @@ function bindProductCards(root, products) {
       const r = await api('/api/account/favorites/' + b.dataset.fav, { method: 'POST', body: {} });
       if (r.favorite) state.favorites.add(b.dataset.fav); else state.favorites.delete(b.dataset.fav);
       b.textContent = r.favorite ? '❤️' : '🤍'; b.classList.toggle('on', r.favorite);
-    } catch (e) { toast(e.message, 'error'); }
+    } catch (e) { toast(friendlyError(e), 'error'); }
   });
 }
 const skeletonGrid = n => `<div class="grid grid-3">${'<div class="skeleton"></div>'.repeat(n)}</div>`;
@@ -458,7 +471,7 @@ async function viewMenu(app, params) {
         ? `<p class="muted small">${total} ${t('results')}</p><div class="grid grid-3">${products.map(productCard).join('')}</div>`
         : `<div class="empty"><div class="ic">🍽️</div><h3>${t('no_results')}</h3></div>`;
       bindProductCards($('#m-results'), products);
-    } catch (e) { $('#m-results').innerHTML = `<div class="empty"><h3>${esc(e.message)}</h3></div>`; }
+    } catch (e) { $('#m-results').innerHTML = `<div class="empty error-box"><div class="ic">⚠️</div><h3>${esc(friendlyError(e))}</h3></div>`; }
   };
   $('#m-search').oninput = e => { q = e.target.value.trim(); clearTimeout(timer); timer = setTimeout(load, 350); };
   $('#m-sort').onchange = e => { sort = e.target.value; load(); };
@@ -478,7 +491,7 @@ async function viewProduct(app, id) {
   app.innerHTML = `<div class="container section">${skeletonGrid(2)}</div>`;
   let data;
   try { data = await api('/api/products/' + id); }
-  catch (e) { app.innerHTML = `<div class="container section"><div class="empty"><div class="ic">😕</div><h3>${esc(e.message)}</h3><a class="btn" href="#/menu">${t('menu')}</a></div></div>`; return; }
+  catch (e) { app.innerHTML = `<div class="container section"><div class="empty"><div class="ic">😕</div><h3>${esc(friendlyError(e))}</h3><a class="btn" href="#/menu">${t('menu')}</a></div></div>`; return; }
   const p = data.product;
   const sizes = p.options.filter(o => o.kind === 'size');
   const extras = p.options.filter(o => o.kind === 'extra');
@@ -687,7 +700,7 @@ async function viewCheckout(app) {
         ${q.payment_fee ? `<div><span>${t('payment_fee')}</span><b>${money(q.payment_fee)}</b></div>` : ''}
         <div class="grand"><span>${t('grand_total')}</span><span>${money(q.total)}</span></div>`;
     } catch (e) {
-      $('#co-totals').innerHTML = `<p style="color:var(--danger);font-weight:700">${esc(e.message)}</p>`;
+      $('#co-totals').innerHTML = `<p style="color:var(--danger);font-weight:700">${esc(friendlyError(e))}</p>`;
     }
   };
   const scheduleQuote = () => { clearTimeout(quoteTimer); quoteTimer = setTimeout(refreshQuote, 250); };
@@ -720,7 +733,7 @@ async function viewCheckout(app) {
       const data = await fileToDataUrl(file);
       const r = await api('/api/upload', { method: 'POST', body: { data, private: true } });
       proofFile = r.file; toast('✅ ' + t('proof'), 'success');
-    } catch (err) { toast(err.message, 'error'); }
+    } catch (err) { toast(friendlyError(err), 'error'); }
   };
   $('#co-coupon-btn').onclick = async () => {
     couponApplied = $('#co-coupon').value.trim().toUpperCase();
@@ -731,23 +744,38 @@ async function viewCheckout(app) {
   const pts = $('#co-points'); if (pts) pts.onchange = scheduleQuote;
   /* Map picker (Leaflet + OpenStreetMap) */
   const setCoords = (la, ln) => { lat = la; lng = ln; $('#co-coords').textContent = Number(la).toFixed(5) + ', ' + Number(ln).toFixed(5); };
-  if (window.L) {
-    const startLat = Number(s.map_lat) || 30.0444, startLng = Number(s.map_lng) || 31.2357;
-    const map = L.map('co-map').setView([startLat, startLng], 12);
-    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { attribution: '© OpenStreetMap' }).addTo(map);
-    let marker = null;
-    map.on('click', e => {
-      if (marker) marker.setLatLng(e.latlng); else marker = L.marker(e.latlng).addTo(map);
-      setCoords(e.latlng.lat, e.latlng.lng);
-    });
-    $('#co-geo').onclick = () => navigator.geolocation?.getCurrentPosition(pos => {
-      const { latitude, longitude } = pos.coords;
-      map.setView([latitude, longitude], 16);
-      if (marker) marker.setLatLng([latitude, longitude]); else marker = L.marker([latitude, longitude]).addTo(map);
-      setCoords(latitude, longitude);
+  /* NOTE: the translation helper above is also called `L`, so Leaflet must be
+     reached through window.L — bare `L.map` is the helper, not the map. */
+  const Leaflet = window.L;
+  const mapUnavailable = () => {
+    const el = $('#co-map');
+    if (el) el.innerHTML = `<div class="empty map-empty">🗺️ ${state.lang === 'ar' ? 'الخريطة غير متاحة حاليًا، اكتب العنوان بالتفصيل' : 'Map unavailable, please write your address in detail'}</div>`;
+    const geo = $('#co-geo');
+    if (geo) geo.onclick = () => navigator.geolocation?.getCurrentPosition(pos => {
+      setCoords(pos.coords.latitude, pos.coords.longitude);
+      toast(state.lang === 'ar' ? 'تم تحديد موقعك' : 'Location set', 'success');
     }, () => toast(state.lang === 'ar' ? 'تعذر تحديد موقعك' : 'Could not get your location', 'error'));
+  };
+  if (Leaflet && typeof Leaflet.map === 'function') {
+    try {
+      const startLat = Number(s.map_lat) || 30.0444, startLng = Number(s.map_lng) || 31.2357;
+      const map = Leaflet.map('co-map').setView([startLat, startLng], 12);
+      Leaflet.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { attribution: '© OpenStreetMap' }).addTo(map);
+      let marker = null;
+      map.on('click', e => {
+        if (marker) marker.setLatLng(e.latlng); else marker = Leaflet.marker(e.latlng).addTo(map);
+        setCoords(e.latlng.lat, e.latlng.lng);
+      });
+      $('#co-geo').onclick = () => navigator.geolocation?.getCurrentPosition(pos => {
+        const { latitude, longitude } = pos.coords;
+        map.setView([latitude, longitude], 16);
+        if (marker) marker.setLatLng([latitude, longitude]); else marker = Leaflet.marker([latitude, longitude]).addTo(map);
+        setCoords(latitude, longitude);
+      }, () => toast(state.lang === 'ar' ? 'تعذر تحديد موقعك' : 'Could not get your location', 'error'));
+      setTimeout(() => map.invalidateSize(), 60);
+    } catch { mapUnavailable(); }
   } else {
-    $('#co-map').innerHTML = `<div class="empty" style="padding:1.4rem">🗺️ ${state.lang === 'ar' ? 'الخريطة غير متاحة حاليًا، اكتب العنوان بالتفصيل' : 'Map unavailable, please write your address in detail'}</div>`;
+    mapUnavailable();
   }
   const submit = async (channel, btn) => {
     if (!form.reportValidity()) return;
@@ -767,7 +795,7 @@ async function viewCheckout(app) {
           <a class="btn ghost" href="#/menu">${t('continue')}</a>
         </div></div></div>`;
       window.scrollTo(0, 0);
-    } catch (e) { toast(e.message, 'error'); busy(btn, false); }
+    } catch (e) { toast(friendlyError(e), 'error'); busy(btn, false); }
   };
   form.onsubmit = e => { e.preventDefault(); submit('web', $('#co-submit-web')); };
   const waBtn = $('#co-submit-wa');
@@ -857,7 +885,7 @@ async function viewTrack(app, params) {
         await hydrateCartItems(items);
         toast(t('added') + ' ✓', 'success'); openCartDrawer();
       };
-    } catch (e) { box.innerHTML = `<div class="card center" style="color:var(--danger);font-weight:700">${esc(e.message)}</div>`; }
+    } catch (e) { box.innerHTML = `<div class="card center" style="color:var(--danger);font-weight:700">${esc(friendlyError(e))}</div>`; }
   };
   $('#track-form').onsubmit = e => { e.preventDefault(); const f = formData(e.target); load(f.code.trim(), f.phone.trim()); };
   if (params.code && (params.phone || state.user)) load(params.code, params.phone || state.user.phone);
@@ -913,7 +941,7 @@ function viewLogin(app) {
   $('#login-form').onsubmit = async e => {
     e.preventDefault(); const btn = $('button', e.target); busy(btn);
     try { const r = await api('/api/auth/login', { method: 'POST', body: formData(e.target) }); afterAuth(r.user); }
-    catch (err) { toast(err.message, 'error'); busy(btn, false); }
+    catch (err) { toast(friendlyError(err), 'error'); busy(btn, false); }
   };
   const otp = $('#otp-form');
   if (otp) {
@@ -929,7 +957,7 @@ function viewLogin(app) {
           const r = await api('/api/auth/phone/verify', { method: 'POST', body: { phone: f.phone, code: f.code } });
           afterAuth(r.user);
         }
-      } catch (err) { toast(err.message, 'error'); busy(btn, false); }
+      } catch (err) { toast(friendlyError(err), 'error'); busy(btn, false); }
     };
   }
 }
@@ -949,7 +977,7 @@ function viewRegister(app) {
       const r = await api('/api/auth/register', { method: 'POST', body: formData(e.target) });
       if (r.dev_verify_token) toast('DEV verify token: ' + r.dev_verify_token);
       afterAuth(r.user);
-    } catch (err) { toast(err.message, 'error'); busy(btn, false); }
+    } catch (err) { toast(friendlyError(err), 'error'); busy(btn, false); }
   };
 }
 function viewForgot(app) {
@@ -963,7 +991,7 @@ function viewForgot(app) {
       const r = await api('/api/auth/forgot', { method: 'POST', body: formData(e.target) });
       toast(r.message, 'success');
       if (r.dev_reset_token) location.hash = '#/reset?token=' + r.dev_reset_token;
-    } catch (err) { toast(err.message, 'error'); }
+    } catch (err) { toast(friendlyError(err), 'error'); }
     busy(btn, false);
   };
 }
@@ -977,7 +1005,7 @@ function viewReset(app, params) {
     try {
       await api('/api/auth/reset', { method: 'POST', body: { token: params.token, password: formData(e.target).password } });
       toast(t('saved') + ' ✓', 'success'); location.hash = '#/login';
-    } catch (err) { toast(err.message, 'error'); }
+    } catch (err) { toast(friendlyError(err), 'error'); }
   };
 }
 async function viewVerify(app, params) {
@@ -988,7 +1016,7 @@ async function viewVerify(app, params) {
       <h2>${t('verify_email')} ✓</h2><a class="btn" href="#/account">${t('account')}</a></div>`;
     if (state.user) state.user.email_verified = true;
   } catch (e) {
-    app.innerHTML = `<div class="container section center"><div style="font-size:4rem">⚠️</div><h2>${esc(e.message)}</h2>
+    app.innerHTML = `<div class="container section center"><div style="font-size:4rem">⚠️</div><h2>${esc(friendlyError(e))}</h2>
       <a class="btn" href="#/login">${t('login')}</a></div>`;
   }
 }
@@ -1020,7 +1048,7 @@ async function viewAccount(app, params) {
     try { const r = await api('/api/auth/resend-verification', { method: 'POST', body: {} });
       toast(r.email_sent ? '✉️ ✓' : (state.lang === 'ar' ? 'خدمة البريد غير مفعّلة على الخادم بعد' : 'Email service is not configured on the server yet'), r.email_sent ? 'success' : 'error');
       if (r.dev_verify_token) location.hash = '#/verify?token=' + r.dev_verify_token;
-    } catch (e) { toast(e.message, 'error'); }
+    } catch (e) { toast(friendlyError(e), 'error'); }
   };
   const body = $('#account-body');
   if (tab === 'profile') {
@@ -1043,13 +1071,13 @@ async function viewAccount(app, params) {
       e.preventDefault();
       try { const r = await api('/api/account/profile', { method: 'PUT', body: formData(e.target) });
         state.user = r.user; renderShell(); toast(t('saved') + ' ✓', 'success'); }
-      catch (err) { toast(err.message, 'error'); }
+      catch (err) { toast(friendlyError(err), 'error'); }
     };
     $('#password-form').onsubmit = async e => {
       e.preventDefault();
       try { await api('/api/account/password', { method: 'POST', body: formData(e.target) });
         toast(t('saved') + ' ✓', 'success'); e.target.reset(); }
-      catch (err) { toast(err.message, 'error'); }
+      catch (err) { toast(friendlyError(err), 'error'); }
     };
     const del = $('#delete-account');
     if (del) del.onclick = () => {
@@ -1061,7 +1089,7 @@ async function viewAccount(app, params) {
       $('#del-confirm', box).onclick = async () => {
         try { await api('/api/account/delete', { method: 'POST', body: { password: $('#del-pass', box).value } });
           closeModal(); state.user = null; renderShell(); location.hash = '#/'; toast(t('removed'), 'success'); }
-        catch (err) { toast(err.message, 'error'); }
+        catch (err) { toast(friendlyError(err), 'error'); }
       };
     };
   } else if (tab === 'orders') {
@@ -1106,7 +1134,7 @@ async function viewAccount(app, params) {
             image = (await api('/api/upload', { method: 'POST', body: { data, private: true } })).file; }
           const r = await api('/api/reviews', { method: 'POST', body: { order_id: orderId, product_id: productId, rating, comment: $('#rv-comment', box).value, image } });
           closeModal(); toast(r.message, 'success');
-        } catch (err) { toast(err.message, 'error'); busy(e.currentTarget, false); }
+        } catch (err) { toast(friendlyError(err), 'error'); busy(e.currentTarget, false); }
       };
     });
   } else if (tab === 'favorites') {
@@ -1139,7 +1167,7 @@ async function viewAccount(app, params) {
     $('#addr-form').onsubmit = async e => {
       e.preventDefault(); const f = formData(e.target); f.is_default = !!e.target.is_default.checked;
       try { await api('/api/account/addresses', { method: 'POST', body: f }); toast(t('saved') + ' ✓', 'success'); router(); }
-      catch (err) { toast(err.message, 'error'); }
+      catch (err) { toast(friendlyError(err), 'error'); }
     };
     $$('[data-del-addr]', body).forEach(b => b.onclick = async () => {
       if (await confirmDialog(t('delete') + '؟')) { await api('/api/account/addresses/' + b.dataset.delAddr, { method: 'DELETE', body: {} }); router(); }
@@ -1191,7 +1219,7 @@ function viewSetup(app) {
       const r = await api('/api/setup', { method: 'POST', body: f });
       await boot(); state.user = r.user; renderShell();
       toast('🎉 ' + t('saved'), 'success'); location.hash = '#/admin';
-    } catch (err) { toast(err.message, 'error'); busy(btn, false); }
+    } catch (err) { toast(friendlyError(err), 'error'); busy(btn, false); }
   };
 }
 function viewPage(app, slug) {
@@ -1229,8 +1257,8 @@ async function router() {
     app.innerHTML = `<div class="container section center"><div style="font-size:4rem">🧭</div>
       <h2>404</h2><a class="btn" href="#/">${t('back_home')}</a></div>`;
   } catch (e) {
-    app.innerHTML = `<div class="container section center"><div style="font-size:3rem">⚠️</div>
-      <h3>${esc(e.message)}</h3><button class="btn" onclick="location.reload()">↻</button></div>`;
+    app.innerHTML = `<div class="container section"><div class="empty error-box"><div class="ic">⚠️</div>
+      <h3>${esc(friendlyError(e))}</h3><button class="btn" onclick="location.reload()">↻ ${state.lang === 'ar' ? 'إعادة المحاولة' : 'Retry'}</button></div></div>`;
   }
 }
 async function boot() {
@@ -1245,7 +1273,7 @@ async function boot() {
 }
 window.addEventListener('hashchange', router);
 boot().then(() => { renderShell(); router(); }).catch(e => {
-  $('#app').innerHTML = `<div class="container section center"><h3>${esc(e.message)}</h3></div>`;
+  $('#app').innerHTML = `<div class="container section"><div class="empty error-box"><div class="ic">⚠️</div><h3>${esc(friendlyError(e))}</h3><button class="btn" onclick="location.reload()">↻ ${state.lang === 'ar' ? 'إعادة المحاولة' : 'Retry'}</button></div></div>`;
 });
 
 /* ===== Admin panel ===== */
@@ -1277,12 +1305,27 @@ async function viewAdmin(app, section, params) {
   const visible = ADMIN_SECTIONS.filter(([key, , , perm]) =>
     key === 'orders' ? (can('orders.view') || can('kitchen.view') || can('delivery.view')) : can(perm));
   if (!visible.some(([k]) => k === section)) section = visible[0]?.[0] || 'orders';
+  const GROUPS = [
+    [state.lang === 'ar' ? 'نظرة عامة' : 'Overview', ['dashboard', 'orders']],
+    [state.lang === 'ar' ? 'المنيو والعروض' : 'Menu & offers', ['products', 'categories', 'coupons']],
+    [state.lang === 'ar' ? 'الناس' : 'People', ['customers', 'staff', 'roles']],
+    [state.lang === 'ar' ? 'التشغيل' : 'Operations', ['branches', 'payments', 'reviews']],
+    [state.lang === 'ar' ? 'النظام' : 'System', ['reports', 'notifications', 'settings', 'audit']],
+  ];
+  const byKey = Object.fromEntries(visible.map(v => [v[0], v]));
+  const navItem = ([key, ic, label]) => `<a href="#/admin/${key}" class="${section === key ? 'active' : ''}"><span class="nav-ic">${ic}</span><span>${t(label)}</span></a>`;
   app.innerHTML = `<div class="container admin-wrap">
     <aside class="sidebar">
-      <div class="flex mb" style="padding:.3rem .5rem"><span class="avatar">${esc(state.user.name[0] || '؟')}</span>
-        <div><b>${esc(state.user.name)}</b><div class="small muted">${esc(state.user.roles.map(r => state.lang === 'ar' ? r.name_ar : r.name_en).join('، '))}</div></div></div>
-      ${visible.map(([key, ic, label]) => `<a href="#/admin/${key}" class="${section === key ? 'active' : ''}">${ic} ${t(label)}</a>`).join('')}
-      <a href="#/">🏠 ${t('home')}</a>
+      <div class="sidebar-user"><span class="avatar">${esc(state.user.name[0] || '؟')}</span>
+        <div class="sidebar-user-text"><b>${esc(state.user.name)}</b><div class="sidebar-roles">${esc(state.user.roles.map(r => state.lang === 'ar' ? r.name_ar : r.name_en).join('، '))}</div></div></div>
+      <nav class="sidebar-nav">
+      ${GROUPS.map(([title, keys]) => {
+        const items = keys.filter(k => byKey[k]);
+        return items.length ? `<div class="sidebar-group">${title}</div>` + items.map(k => navItem(byKey[k])).join('') : '';
+      }).join('')}
+      <div class="sidebar-group">${state.lang === 'ar' ? 'الموقع' : 'Storefront'}</div>
+      <a href="#/"><span class="nav-ic">🏠</span><span>${t('home')}</span></a>
+      </nav>
     </aside>
     <section id="admin-body"><div class="spinner"></div></section>
   </div>`;
@@ -1294,12 +1337,13 @@ async function viewAdmin(app, section, params) {
   await views[section](body, params);
 }
 function adminHead(title, actions = '') {
-  return `<div class="spread mb"><h2 style="margin:0">${title}</h2><div class="flex">${actions}</div></div>`;
+  return `<div class="spread admin-head"><h2>${title}</h2><div class="flex">${actions}</div></div>`;
 }
 async function adminDashboard(body) {
   const d = await api('/api/admin/dashboard');
   const max = Math.max(1, ...d.series.map(x => x.sales));
-  const stat = (ic, label, value) => `<div class="card stat"><div class="ic">${ic}</div><b>${value}</b><span class="muted">${label}</span></div>`;
+  let statIdx = 0;
+  const stat = (ic, label, value) => `<div class="card stat tone-${(statIdx++ % 4) + 1}"><div class="ic">${ic}</div><div class="stat-text"><b>${value}</b><span class="muted">${label}</span></div></div>`;
   body.innerHTML = adminHead('📊 ' + t('dashboard')) + `
     <div class="grid grid-4">
       ${stat('💰', t('sales') + ' — ' + t('today'), money(d.today_sales))}
@@ -1422,7 +1466,7 @@ function orderDetailModal(o, staffList, reload) {
       const internal = $('#od-internal', box); if (internal) payload.internal_notes = internal.value;
       await api('/api/admin/orders/' + o.id, { method: 'PATCH', body: payload });
       closeModal(); toast(t('saved') + ' ✓', 'success'); reload();
-    } catch (e) { toast(e.message, 'error'); busy(saveBtn, false); }
+    } catch (e) { toast(friendlyError(e), 'error'); busy(saveBtn, false); }
   };
 }
 /* Generic CRUD table + form */
@@ -1451,7 +1495,7 @@ function crudModal({ title, fields, item, onSave, wide }) {
       data[f.name] = f.type === 'checkbox' ? el.checked : f.type === 'number' ? Number(el.value || 0) : el.value;
     }
     try { await onSave(data, box); closeModal(); toast(t('saved') + ' ✓', 'success'); }
-    catch (err) { toast(err.message, 'error'); busy(btn, false); }
+    catch (err) { toast(friendlyError(err), 'error'); busy(btn, false); }
   };
   return box;
 }
@@ -1480,7 +1524,7 @@ async function crudSection(body, cfg) {
     $$('[data-del]', body).forEach(b => b.onclick = async () => {
       if (await confirmDialog(t('delete') + '؟')) {
         try { await api(cfg.endpoint + '/' + b.dataset.del, { method: 'DELETE', body: {} }); toast(t('removed'), 'success'); load(); }
-        catch (e) { toast(e.message, 'error'); }
+        catch (e) { toast(friendlyError(e), 'error'); }
       }
     });
   };
@@ -1593,7 +1637,7 @@ async function adminProducts(body) {
         try { const data = await fileToDataUrl(file);
           const r = await api('/api/upload', { method: 'POST', body: { data } });
           $('#pf-image', box).value = r.url; toast('🖼️ ✓', 'success');
-        } catch (err) { toast(err.message, 'error'); }
+        } catch (err) { toast(friendlyError(err), 'error'); }
       };
     },
     beforeSave: (data, box) => {
@@ -1619,7 +1663,7 @@ async function adminProducts(body) {
       const parsed = JSON.parse(await e.target.files[0].text());
       const r = await api('/api/admin/products-import', { method: 'POST', body: { products: parsed.products || parsed } });
       toast('✅ ' + r.imported, 'success'); router();
-    } catch (err) { toast(err.message, 'error'); }
+    } catch (err) { toast(friendlyError(err), 'error'); }
   };
 }
 async function adminCoupons(body) {
@@ -1748,7 +1792,7 @@ async function adminCustomers(body) {
             admin_notes: $('#cu-notes', box).value, points_delta: Number($('#cu-points', box).value || 0),
             is_active: $('#cu-active', box).checked } });
           closeModal(); toast(t('saved') + ' ✓', 'success'); load();
-        } catch (e) { toast(e.message, 'error'); }
+        } catch (e) { toast(friendlyError(e), 'error'); }
       };
     });
   };
@@ -1814,7 +1858,7 @@ async function adminStaff(body) {
         if (item) await api('/api/admin/staff/' + item.id, { method: 'PUT', body: payload });
         else await api('/api/admin/staff', { method: 'POST', body: payload });
         closeModal(); toast(t('saved') + ' ✓', 'success'); router();
-      } catch (err) { toast(err.message, 'error'); }
+      } catch (err) { toast(friendlyError(err), 'error'); }
     };
   };
   const addBtn = $('#staff-add');
@@ -1823,7 +1867,7 @@ async function adminStaff(body) {
   $$('[data-staff-del]', body).forEach(b => b.onclick = async () => {
     if (await confirmDialog(t('delete') + '؟')) {
       try { await api('/api/admin/staff/' + b.dataset.staffDel, { method: 'DELETE', body: {} }); toast(t('removed'), 'success'); router(); }
-      catch (e) { toast(e.message, 'error'); }
+      catch (e) { toast(friendlyError(e), 'error'); }
     }
   });
 }
@@ -1862,7 +1906,7 @@ async function adminRoles(body) {
         if (role) await api('/api/admin/roles/' + role.id, { method: 'PUT', body: payload });
         else await api('/api/admin/roles', { method: 'POST', body: payload });
         closeModal(); toast(t('saved') + ' ✓', 'success'); router();
-      } catch (err) { toast(err.message, 'error'); }
+      } catch (err) { toast(friendlyError(err), 'error'); }
     };
   };
   $('#role-add').onclick = () => openForm(null);
@@ -1870,7 +1914,7 @@ async function adminRoles(body) {
   $$('[data-role-del]', body).forEach(b => b.onclick = async () => {
     if (await confirmDialog(t('delete') + '؟')) {
       try { await api('/api/admin/roles/' + b.dataset.roleDel, { method: 'DELETE', body: {} }); toast(t('removed'), 'success'); router(); }
-      catch (e) { toast(e.message, 'error'); }
+      catch (e) { toast(friendlyError(e), 'error'); }
     }
   });
 }
@@ -2090,7 +2134,7 @@ async function adminSettings(body) {
     try { const data = await fileToDataUrl(file);
       const r = await api('/api/upload', { method: 'POST', body: { data } });
       $(`input[name="${input.dataset.target}"]`, body).value = r.url; toast('🖼️ ✓', 'success');
-    } catch (err) { toast(err.message, 'error'); }
+    } catch (err) { toast(friendlyError(err), 'error'); }
   });
   $('#settings-form').onsubmit = async e => {
     e.preventDefault(); const btn = $('button.btn', e.target); busy(btn);
@@ -2101,7 +2145,7 @@ async function adminSettings(body) {
     try {
       await api('/api/admin/settings', { method: 'PUT', body: { settings } });
       await boot(); renderShell(); toast(t('saved') + ' ✓', 'success'); busy(btn, false);
-    } catch (err) { toast(err.message, 'error'); busy(btn, false); }
+    } catch (err) { toast(friendlyError(err), 'error'); busy(btn, false); }
   };
   const restore = $('#restore-file');
   if (restore) restore.onchange = async e => {
@@ -2113,6 +2157,6 @@ async function adminSettings(body) {
       for (let i = 0; i < bytes.length; i += 8192) binary += String.fromCharCode(...bytes.subarray(i, i + 8192));
       const r = await api('/api/admin/restore', { method: 'POST', body: { data: btoa(binary) } });
       toast(r.message, 'success');
-    } catch (err) { toast(err.message, 'error'); }
+    } catch (err) { toast(friendlyError(err), 'error'); }
   };
 }

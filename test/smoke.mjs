@@ -178,6 +178,14 @@ try {
   /* تقارير ولوحة وتصدير ونسخ احتياطي */
   r = await admin('GET', '/api/admin/dashboard');
   check('لوحة المعلومات بأرقام حقيقية', r.data.total_orders === 1 && r.data.completed_orders === 1 && r.data.cancelled_orders === 1 && r.data.series.length === 14);
+  check('لوحة المعلومات تقارن اليوم بأمس وتوزع الحالات',
+    typeof r.data.yesterday_sales === 'number' && r.data.status_counts.delivered === 1 && r.data.status_counts.cancelled === 1);
+  r = await admin('GET', '/api/admin/live');
+  check('نبض الإدارة الحي للطلبات الجديدة', r.status === 200 && r.data.new_orders === 0 && !!r.data.latest_order?.code);
+  r = await guest('GET', '/api/admin/live');
+  check('نبض الإدارة محمي من الزوار', r.status === 401);
+  r = await kitchen('GET', '/api/admin/search?q=' + encodeURIComponent('عميل'));
+  check('البحث العام يحترم صلاحيات المطبخ (لا عملاء)', r.status === 200 && r.data.customers.length === 0);
   r = await admin('GET', '/api/admin/reports');
   check('التقارير تجمع المبيعات والمنتجات والعملاء', r.data.summary.revenue > 0 && r.data.top_products.length > 0);
   const csvRes = await fetch(base + '/api/admin/export/orders', { headers: { Cookie: '' } });
@@ -228,6 +236,18 @@ try {
   check('الواجهة تُخدَّم من الخادم', home.includes('id="app"'));
   const sitemap = await (await fetch(base + '/sitemap.xml')).text();
   check('خريطة موقع للمنتجات', sitemap.includes('/#/product/'));
+  r = await admin('GET', '/api/admin/search?q=' + encodeURIComponent('فريد'));
+  check('البحث العام يجد المنتجات للإدارة', r.status === 200 && r.data.products.some(p => p.name_ar === 'طبق اختبار فريد'));
+  r = await customer('GET', '/api/admin/search?q=test');
+  check('البحث العام ممنوع على العملاء', r.status === 401 || r.status === 403);
+  const manifestRes = await fetch(base + '/manifest.webmanifest');
+  const manifest = await manifestRes.json();
+  check('PWA manifest بأيقونات حقيقية', manifestRes.status === 200 && manifest.icons.length >= 2 && manifest.display === 'standalone');
+  const swRes = await fetch(base + '/sw.js');
+  const swText = await swRes.text();
+  check('Service Worker لا يخزن API', swRes.status === 200 && swText.includes("startsWith('/api/')"));
+  const iconRes = await fetch(base + '/icon.svg');
+  check('أيقونة PWA تُخدَّم', iconRes.status === 200 && (iconRes.headers.get('content-type') || '').includes('image/png'));
 } catch (e) {
   failed++; console.error('خطأ غير متوقع:', e);
 } finally {

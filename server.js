@@ -1092,6 +1092,9 @@ R('GET', '/api/admin/dashboard', async (req, res, { send }) => {
   const one = async sql => await db.prepare(sql).get();
   const sales = await one("SELECT COALESCE(SUM(total),0) s, COUNT(*) c FROM orders WHERE status NOT IN ('cancelled')");
   const today = await one("SELECT COALESCE(SUM(total),0) s, COUNT(*) c FROM orders WHERE date(created_at)=date('now') AND status<>'cancelled'");
+  const yesterday = await one("SELECT COALESCE(SUM(total),0) s, COUNT(*) c FROM orders WHERE date(created_at)=date('now','-1 day') AND status<>'cancelled'");
+  const statusCounts = {};
+  for (const r of await db.prepare('SELECT status, COUNT(*) c FROM orders GROUP BY status').all()) statusCounts[r.status] = r.c;
   const series = [];
   for (let i = 13; i >= 0; i--) {
     const d = new Date(Date.now() - i * 86400e3).toISOString().slice(0, 10);
@@ -1101,6 +1104,8 @@ R('GET', '/api/admin/dashboard', async (req, res, { send }) => {
   send({
     total_sales: round2(sales.s), total_orders: sales.c,
     today_sales: round2(today.s), today_orders: today.c,
+    yesterday_sales: round2(yesterday.s), yesterday_orders: yesterday.c,
+    status_counts: statusCounts,
     new_orders: (await one("SELECT COUNT(*) c FROM orders WHERE status='new'")).c,
     completed_orders: (await one("SELECT COUNT(*) c FROM orders WHERE status='delivered'")).c,
     cancelled_orders: (await one("SELECT COUNT(*) c FROM orders WHERE status='cancelled'")).c,
@@ -1116,6 +1121,56 @@ R('GET', '/api/admin/dashboard', async (req, res, { send }) => {
     pending_reviews: (await one("SELECT COUNT(*) c FROM reviews WHERE status='pending'")).c,
     pending_payments: (await one("SELECT COUNT(*) c FROM orders WHERE payment_status='proof_submitted'")).c,
   });
+});
+/* Lightweight live pulse for the admin panel (new-order alerts) */
+R('GET', '/api/admin/live', async (req, res, { send }) => {
+  const user = await requireUser(req);
+  if (!rateLimit('admin-live:' + user.id, 180, 60e3)) throw new ApiError(429, 'طلبات كثيرة، انتظر قليلًا');
+  const perms = await userPermissions(user.id);
+  const scope = await scopedOrderFilter(user);
+  let newOrders = 0, latest = null;
+  if (scope) {
+    newOrders = (await db.prepare("SELECT COUNT(*) c FROM orders WHERE status='new' AND " + scope.where).get(...scope.args)).c;
+    latest = await db.prepare('SELECT id, code, customer_name, total, created_at FROM orders WHERE ' + scope.where +
+      ' ORDER BY created_at DESC LIMIT 1').get(...scope.args) || null;
+  }
+  send({
+    new_orders: newOrders,
+    latest_order: latest,
+    pending_payments: perms.has('payments.view')
+      ? (await db.prepare("SELECT COUNT(*) c FROM orders WHERE payment_status='proof_submitted'").get()).c : 0,
+    pending_reviews: perms.has('reviews.moderate')
+      ? (await db.prepare("SELECT COUNT(*) c FROM reviews WHERE status='pending'").get()).c : 0,
+    server_time: now(),
+  });
+});
+/* Permission-aware global admin search: orders / products / customers */
+R('GET', '/api/admin/search', async (req, res, { query, send }) => {
+  const user = await requireUser(req);
+  if (!rateLimit('admin-search:' + user.id, 120, 60e3)) throw new ApiError(429, 'عمليات بحث كثيرة، انتظر قليلًا');
+  const q = str(query.q, 80).toLowerCase();
+  if (q.length < 2) return send({ orders: [], products: [], customers: [] });
+  const perms = await userPermissions(user.id);
+  const scope = await scopedOrderFilter(user);
+  let orders = [], products = [], customers = [];
+  if (scope) {
+    orders = (await db.prepare('SELECT id, code, customer_name, phone, status, total, created_at FROM orders WHERE ' + scope.where +
+      ' ORDER BY created_at DESC LIMIT 300').all(...scope.args))
+      .filter(o => (o.code + ' ' + o.customer_name + ' ' + o.phone).toLowerCase().includes(q)).slice(0, 8);
+  }
+  if (perms.has('products.view')) {
+    products = (await db.prepare('SELECT id, name_ar, name_en, price, image, is_available FROM products ORDER BY sort LIMIT 500').all())
+      .filter(p => (p.name_ar + ' ' + (p.name_en || '')).toLowerCase().includes(q)).slice(0, 8);
+  }
+  if (perms.has('customers.view')) {
+    customers = (await db.prepare(`SELECT u.id, u.name, u.email, u.phone FROM users u
+      JOIN user_roles ur ON ur.user_id=u.id JOIN roles r ON r.id=ur.role_id
+      WHERE r.slug='customer' AND u.deleted_at IS NULL ORDER BY u.created_at DESC LIMIT 500`).all())
+      .filter(u => (u.name + ' ' + (u.email || '') + ' ' + (u.phone || '')).toLowerCase().includes(q)).slice(0, 8);
+  }
+  if (!scope && !perms.has('products.view') && !perms.has('customers.view'))
+    throw new ApiError(403, 'ليس لديك صلاحية البحث في لوحة الإدارة');
+  send({ orders, products, customers });
 });
 R('GET', '/api/admin/orders', async (req, res, { query, send }) => {
   const user = await requireUser(req);
@@ -1663,7 +1718,8 @@ R('POST', '/api/admin/restore', async (req, res, { body, send }) => {
 /* ---------------- Static + server ---------------- */
 const MIME = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
   '.json': 'application/json', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp',
-  '.gif': 'image/gif', '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.woff2': 'font/woff2' };
+  '.gif': 'image/gif', '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.woff2': 'font/woff2',
+  '.webmanifest': 'application/manifest+json; charset=utf-8' };
 function serveFile(res, file, cache) {
   const ext = path.extname(file).toLowerCase();
   res.writeHead(200, { 'Content-Type': MIME[ext] || 'application/octet-stream',
@@ -1714,7 +1770,7 @@ const server = http.createServer(async (req, res) => {
     try {
       const file = path.join(PUBLIC, pathname === '/' ? 'index.html' : pathname);
       if (file.startsWith(PUBLIC) && fs.existsSync(file) && fs.statSync(file).isFile())
-        return serveFile(res, file, pathname === '/' ? 'no-cache' : 'public, max-age=3600');
+        return serveFile(res, file, ['/', '/sw.js', '/manifest.webmanifest'].includes(pathname) ? 'no-cache' : 'public, max-age=3600');
       return serveFile(res, path.join(PUBLIC, 'index.html'), 'no-cache');
     } catch { res.writeHead(404); return res.end('Not found'); }
   } catch (e) {

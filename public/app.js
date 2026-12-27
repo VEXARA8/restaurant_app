@@ -8,6 +8,8 @@ const state = {
   theme: localStorage.getItem('theme') || 'light',
   cart: JSON.parse(localStorage.getItem('cart') || '[]'),
   favorites: new Set(), categories: [], branches: [], paymentMethods: [],
+  installPrompt: null, adminLive: { timer: null, latestId: null, newCount: 0, started: false },
+  adminReload: null,
 };
 const I18N = {
   ar: { home: 'الرئيسية', menu: 'المنيو', offers: 'العروض', track: 'تتبع الطلب', account: 'حسابي', admin: 'لوحة الإدارة',
@@ -136,11 +138,22 @@ async function api(path, opts = {}) {
   if (!res.ok) throw new Error(data.error || genericError());
   return data;
 }
-function toast(msg, type = '') {
+function toast(msg, type = '', action = null) {
   const el = document.createElement('div');
-  el.className = 'toast ' + type; el.textContent = msg;
+  el.className = 'toast ' + type;
+  const span = document.createElement('span'); span.textContent = msg; el.appendChild(span);
+  if (action) {
+    const btn = document.createElement('button');
+    btn.className = 'toast-action'; btn.textContent = action.label;
+    btn.onclick = () => { el.remove(); action.onClick(); };
+    el.appendChild(btn);
+  }
   $('#toast-root').appendChild(el);
-  setTimeout(() => el.remove(), 3800);
+  setTimeout(() => el.remove(), action ? 9000 : 3800);
+}
+async function copyText(text, label) {
+  try { await navigator.clipboard.writeText(String(text)); toast('📋 ' + (label || text), 'success'); }
+  catch { toast(String(text)); }
 }
 function openModal(html, wide = false) {
   $('#modal-root').innerHTML = `<div class="modal"><div class="overlay" data-close></div><div class="modal-box ${wide ? 'wide' : ''}">${html}</div></div>`;
@@ -171,15 +184,30 @@ function saveCart(sync = true) {
 }
 function updateCartBadge() {
   $$('.cart-badge').forEach(b => { b.textContent = cartCount(); b.style.display = cartCount() ? 'grid' : 'none'; });
+  updateFloatingCart();
 }
-function addToCart(item, openDrawer = true) {
+function updateFloatingCart() {
+  const bar = $('#floating-cart'); if (!bar) return;
+  const route = location.hash.split('?')[0];
+  const show = cartCount() > 0 && !['#/checkout', '#/cart'].includes(route) && !route.startsWith('#/admin');
+  bar.hidden = !show;
+  document.body.classList.toggle('has-floating-cart', show);
+  if (!show) return;
+  bar.innerHTML = `<button class="fc-main" id="fc-open" aria-label="${t('cart')}">
+      <span class="fc-count">${cartCount()}</span>
+      <span class="fc-text"><b>${t('cart')}</b><small>${money(cartEstimate())}</small></span></button>
+    <a class="fc-checkout" href="#/checkout">${t('checkout')} ←</a>`;
+  $('#fc-open').onclick = openCartDrawer;
+}
+function addToCart(item, openDrawer = true, silent = false) {
   const key = cartKey(item);
   const found = state.cart.find(i => cartKey(i) === key);
   if (found) found.qty = Math.min(99, found.qty + item.qty); else state.cart.push(item);
   saveCart();
-  toast(t('added') + ' ✓', 'success');
+  if (!silent) toast(t('added') + ' ✓', 'success');
   if (openDrawer) openCartDrawer();
 }
+const cartQtyOf = productId => state.cart.filter(i => i.product_id === productId).reduce((sum, i) => sum + i.qty, 0);
 async function mergeServerCart() {
   if (!state.user) return;
   try {
@@ -272,10 +300,10 @@ function renderShell() {
       ${isStaffUser() ? navLink('#/admin', '⚙️ ' + t('admin')) : ''}
     </nav>
     <div class="header-actions">
-      <button class="icon-btn" id="lang-btn" title="Language">${state.lang === 'ar' ? 'EN' : 'ع'}</button>
-      <button class="icon-btn" id="theme-btn" title="Theme">${state.theme === 'dark' ? '☀️' : '🌙'}</button>
-      <a class="icon-btn" href="${state.user ? '#/account' : '#/login'}" title="${t('account')}">👤</a>
-      <button class="icon-btn" id="cart-btn" title="${t('cart')}">🛒<span class="badge-dot cart-badge" style="display:none">0</span></button>
+      <button class="icon-btn" id="lang-btn" title="Language" aria-label="Language / اللغة">${state.lang === 'ar' ? 'EN' : 'ع'}</button>
+      <button class="icon-btn" id="theme-btn" title="Theme" aria-label="${state.lang === 'ar' ? 'الوضع الليلي والنهاري' : 'Toggle theme'}">${state.theme === 'dark' ? '☀️' : '🌙'}</button>
+      <a class="icon-btn" href="${state.user ? '#/account' : '#/login'}" title="${t('account')}" aria-label="${t('account')}">👤</a>
+      <button class="icon-btn" id="cart-btn" title="${t('cart')}" aria-label="${t('cart')}">🛒<span class="badge-dot cart-badge" style="display:none">0</span></button>
     </div>
   </div>`;
   $('#lang-btn').onclick = () => { state.lang = state.lang === 'ar' ? 'en' : 'ar'; localStorage.setItem('lang', state.lang); renderShell(); router(); };
@@ -316,6 +344,7 @@ function productCard(p) {
     p.is_featured ? `<span class="tag feat">${state.lang === 'ar' ? 'مميز' : 'Featured'}</span>` : '',
   ].join('');
   const out = p.track_stock && p.stock <= 0;
+  const inCart = cartQtyOf(p.id);
   return `<article class="product">
     <a class="ph" href="#/product/${p.id}">${imgTag(p.image, L(p, 'name'))}<span class="tags">${tags}</span></a>
     <button class="fav ${state.favorites.has(p.id) ? 'on' : ''}" data-fav="${p.id}" aria-label="${t('favorites')}">${state.favorites.has(p.id) ? '❤️' : '🤍'}</button>
@@ -326,18 +355,38 @@ function productCard(p) {
       <div class="small muted meta-row">⏱️ ${p.prep_minutes} ${t('prep')}${p.sold ? ` · 🔥 ${p.sold} ${state.lang === 'ar' ? 'طلب' : 'orders'}` : ''}</div>
       <div class="spread price-row">
         <span class="price">${money(p.price)}${p.compare_price > p.price ? `<del>${money(p.compare_price)}</del>` : ''}</span>
-        <button class="btn sm" data-quick-add="${p.id}" ${out ? 'disabled' : ''}>${out ? t('sold_out') : '🛒 ' + t('add_cart')}</button>
+        ${inCart ? `<span class="qty card-qty" aria-label="${t('qty')}">
+            <button data-card-dec="${p.id}" aria-label="−">−</button><b data-card-qty="${p.id}">${inCart}</b>
+            <button data-card-inc="${p.id}" aria-label="+" ${out ? 'disabled' : ''}>+</button></span>`
+          : `<button class="btn sm" data-quick-add="${p.id}" ${out ? 'disabled' : ''}>${out ? t('sold_out') : '🛒 ' + t('add_cart')}</button>`}
       </div>
     </div>
   </article>`;
 }
-function bindProductCards(root, products) {
+function bindProductCards(root, products, onCartChange) {
   const byId = Object.fromEntries(products.map(p => [p.id, p]));
+  const quickAdd = (p, openDrawer) => {
+    const sizes = p.options.filter(o => o.kind === 'size');
+    if (sizes.length || p.options.some(o => o.kind === 'extra')) { location.hash = '#/product/' + p.id; return false; }
+    addToCart({ product_id: p.id, qty: 1, option_ids: [], removed: '', notes: '', _name: L(p, 'name'), _image: p.image, _unit: p.price, _options: [] }, openDrawer, !openDrawer);
+    return true;
+  };
   $$('[data-quick-add]', root).forEach(b => b.onclick = () => {
     const p = byId[b.dataset.quickAdd]; if (!p) return;
-    const sizes = p.options.filter(o => o.kind === 'size');
-    if (sizes.length || p.options.some(o => o.kind === 'extra')) { location.hash = '#/product/' + p.id; return; }
-    addToCart({ product_id: p.id, qty: 1, option_ids: [], removed: '', notes: '', _name: L(p, 'name'), _image: p.image, _unit: p.price, _options: [] });
+    if (quickAdd(p, true) && onCartChange) onCartChange();
+  });
+  $$('[data-card-inc]', root).forEach(b => b.onclick = () => {
+    const p = byId[b.dataset.cardInc]; if (!p) return;
+    if (quickAdd(p, false) && onCartChange) onCartChange();
+  });
+  $$('[data-card-dec]', root).forEach(b => b.onclick = () => {
+    const id = b.dataset.cardDec;
+    const idx = state.cart.map((i, ix) => [i, ix]).filter(([i]) => i.product_id === id).pop()?.[1];
+    if (idx === undefined) return;
+    state.cart[idx].qty--;
+    if (state.cart[idx].qty < 1) state.cart.splice(idx, 1);
+    saveCart();
+    if (onCartChange) onCartChange();
   });
   $$('[data-fav]', root).forEach(b => b.onclick = async () => {
     if (!state.user) { location.hash = '#/login'; return; }
@@ -354,6 +403,41 @@ function sectionHead(kicker, title, link) {
   ${link ? `<a class="btn ghost sm" href="${link}">${t('view_all')} ←</a>` : ''}</div>`;
 }
 
+/* ===== Reveal on scroll + PWA install ===== */
+let revealObserver = null;
+function observeReveals(root = document) {
+  const els = $$('.section, .card, .product, .cat-card', root).filter(el => !el.dataset.revealBound);
+  if (!('IntersectionObserver' in window)) { els.forEach(el => el.classList.add('in')); return; }
+  if (!revealObserver) {
+    revealObserver = new IntersectionObserver(entries => {
+      for (const e of entries) if (e.isIntersecting) { e.target.classList.add('in'); revealObserver.unobserve(e.target); }
+    }, { threshold: 0.06, rootMargin: '0px 0px -4% 0px' });
+  }
+  els.forEach(el => { el.dataset.revealBound = '1'; el.classList.add('reveal'); revealObserver.observe(el); });
+}
+function installBannerHtml() {
+  if (!state.installPrompt) return '';
+  return `<section class="install-banner reveal">
+    <span class="ib-ic">📲</span>
+    <div class="ib-text"><b>${state.lang === 'ar' ? 'ثبّت التطبيق على موبايلك' : 'Install the app on your phone'}</b>
+    <small>${state.lang === 'ar' ? 'فتح أسرع من الشاشة الرئيسية، بدون متجر تطبيقات' : 'Faster access from your home screen, no app store needed'}</small></div>
+    <button class="btn sm" id="install-btn">${state.lang === 'ar' ? 'تثبيت' : 'Install'}</button>
+    <button class="icon-btn" id="install-dismiss" aria-label="${t('cancel')}">✕</button></section>`;
+}
+function bindInstallBanner(root) {
+  const btn = $('#install-btn', root);
+  if (btn) btn.onclick = async () => {
+    if (!state.installPrompt) return;
+    state.installPrompt.prompt();
+    const choice = await state.installPrompt.userChoice.catch(() => null);
+    if (choice?.outcome === 'accepted') toast('📲 ✓', 'success');
+    state.installPrompt = null;
+    btn.closest('.install-banner')?.remove();
+  };
+  const dis = $('#install-dismiss', root);
+  if (dis) dis.onclick = () => { localStorage.setItem('installDismissed', '1'); dis.closest('.install-banner')?.remove(); };
+}
+
 /* ===== Home ===== */
 async function viewHome(app) {
   const s = state.settings;
@@ -365,11 +449,17 @@ async function viewHome(app) {
         <p>${esc(S('about'))}</p>
         <div class="cta"><a class="btn" href="#/menu">🍽️ ${t('browse_menu')}</a>
         <a class="btn ghost" href="#/menu?sale=1">🎁 ${t('offers')}</a></div>
+        <form class="hero-search" id="hero-search" role="search">
+          <input class="input" id="hero-q" type="search" placeholder="🔎 ${t('search')}" aria-label="${t('search')}">
+          <button class="btn" type="submit">${state.lang === 'ar' ? 'ابحث' : 'Search'}</button>
+        </form>
         <div class="hero-stats" id="hero-stats"></div>
       </div>
     </section>
+    <div id="offers-ticker"></div>
+    ${localStorage.getItem('installDismissed') ? '' : installBannerHtml()}
     <section class="section" style="padding-top:.6rem">${sectionHead('🍴', t('categories'), '#/menu')}
-      <div class="grid grid-4">${state.categories.map(c => `
+      <div class="cat-rail">${state.categories.map(c => `
         <a class="card cat-card" href="#/menu?category=${c.id}"><div class="ic">${esc(c.icon || '🍽️')}</div><h3>${esc(L(c, 'name'))}</h3></a>`).join('')}
       </div></section>
     <div id="home-sections">${skeletonGrid(3)}</div>
@@ -420,7 +510,21 @@ async function viewHome(app) {
     block('⭐', t('bestsellers'), '#/menu?flag=bestseller', best.products) +
     block('👨‍🍳', t('featured'), '#/menu', feat.products) +
     block('✨', t('new_items'), '#/menu?flag=new', fresh.products);
-  bindProductCards(app, all);
+  const heroForm = $('#hero-search', app);
+  if (heroForm) heroForm.onsubmit = e => {
+    e.preventDefault();
+    const q = $('#hero-q', app).value.trim();
+    location.hash = '#/menu' + (q ? '?q=' + encodeURIComponent(q) : '');
+  };
+  bindInstallBanner(app);
+  if (coupons.coupons.length) {
+    const items = coupons.coupons.map(c =>
+      `<span class="ticker-item">🎟️ ${esc(L(c, 'name') || c.code)} — <b>${esc(c.code)}</b> · ${c.type === 'percent' ? c.value + '%' : money(c.value)} ${t('discount')}</span>`).join('');
+    $('#offers-ticker').innerHTML = `<div class="ticker" aria-label="${t('offers_title')}">
+      <div class="ticker-track">${items}${items.replaceAll('ticker-item', 'ticker-item" aria-hidden="true')}</div></div>`;
+  }
+  bindProductCards(app, all, () => viewHome(app));
+  observeReveals(app);
   $$('[data-copy]', app).forEach(b => b.onclick = () => { navigator.clipboard?.writeText(b.dataset.copy); toast('📋 ' + b.dataset.copy, 'success'); });
   if (reviews.reviews.length) {
     $('#home-reviews').innerHTML = sectionHead('💬', t('reviews')) + `<div class="grid grid-3">
@@ -434,11 +538,12 @@ async function viewHome(app) {
 
 /* ===== Menu ===== */
 async function viewMenu(app, params) {
-  let category = params.category || '', q = '', sort = 'default', branch = '', sale = !!params.sale, flag = params.flag || '';
+  let category = params.category || '', q = params.q || '', sort = 'default', branch = '', sale = !!params.sale, flag = params.flag || '';
   app.innerHTML = `<div class="container section">
     ${sectionHead('🍽️', t('menu'))}
+    <div class="menu-tools">
     <div class="toolbar">
-      <input class="input grow" id="m-search" type="search" placeholder="🔎 ${t('search')}">
+      <input class="input grow" id="m-search" type="search" value="${esc(q)}" placeholder="🔎 ${t('search')}" aria-label="${t('search')}">
       <select class="input" id="m-sort" style="width:auto">
         <option value="default">${t('sort')}: ${t('default_sort')}</option>
         <option value="popular">${t('popular')}</option><option value="rating">${t('rating')}</option>
@@ -450,9 +555,10 @@ async function viewMenu(app, params) {
       <button class="chip ${sale ? 'active' : ''}" id="m-sale">🎁 ${t('on_sale_only')}</button>
       <button class="chip ${flag === 'bestseller' ? 'active' : ''}" id="m-best">⭐ ${t('bestseller_only')}</button>
     </div>
-    <div class="flex mb" id="m-cats">
+    <div class="flex" id="m-cats">
       <button class="chip ${!category ? 'active' : ''}" data-cat="">${t('all')}</button>
       ${state.categories.map(c => `<button class="chip ${category === c.id ? 'active' : ''}" data-cat="${c.id}">${esc(c.icon || '')} ${esc(L(c, 'name'))}</button>`).join('')}
+    </div>
     </div>
     <div id="m-results">${skeletonGrid(6)}</div>
   </div>`;
@@ -467,10 +573,17 @@ async function viewMenu(app, params) {
     if (flag) qs.set('flag', flag);
     try {
       const { products, total } = await api('/api/products?' + qs);
+      const activeFilters = [q, category, sale, flag, branch].filter(Boolean).length;
       $('#m-results').innerHTML = products.length
-        ? `<p class="muted small">${total} ${t('results')}</p><div class="grid grid-3">${products.map(productCard).join('')}</div>`
-        : `<div class="empty"><div class="ic">🍽️</div><h3>${t('no_results')}</h3></div>`;
-      bindProductCards($('#m-results'), products);
+        ? `<div class="results-bar"><b>${total} ${t('results')}</b>
+             ${activeFilters ? `<button class="chip" id="m-clear">✕ ${state.lang === 'ar' ? 'مسح الفلاتر' : 'Clear filters'} (${activeFilters})</button>` : ''}</div>
+           <div class="grid grid-3">${products.map(productCard).join('')}</div>`
+        : `<div class="empty"><div class="ic">🍽️</div><h3>${t('no_results')}</h3>
+             ${activeFilters ? `<button class="btn ghost sm" id="m-clear">✕ ${state.lang === 'ar' ? 'مسح الفلاتر' : 'Clear filters'}</button>` : ''}</div>`;
+      bindProductCards($('#m-results'), products, load);
+      observeReveals($('#m-results'));
+      const clearBtn = $('#m-clear');
+      if (clearBtn) clearBtn.onclick = () => { location.hash = '#/menu'; router(); };
     } catch (e) { $('#m-results').innerHTML = `<div class="empty error-box"><div class="ic">⚠️</div><h3>${esc(friendlyError(e))}</h3></div>`; }
   };
   $('#m-search').oninput = e => { q = e.target.value.trim(); clearTimeout(timer); timer = setTimeout(load, 350); };
@@ -542,7 +655,7 @@ async function viewProduct(app, id) {
     ${data.related.length ? `<section class="section">${sectionHead('🍽️', t('related'))}
       <div class="grid grid-3">${data.related.map(productCard).join('')}</div></section>` : ''}
   </div>`;
-  bindProductCards(app, data.related);
+  bindProductCards(app, data.related, () => viewProduct(app, id));
   $$('input[name=size],input[name=extra]', app).forEach(el => el.onchange = () => {
     $$('.option-row', app).forEach(row => row.classList.toggle('sel', !!$('input:checked', row)));
     refreshPrice();
@@ -1236,7 +1349,9 @@ async function router() {
   const [pathPart, queryPart] = location.hash.replace(/^#/, '').split('?');
   const params = Object.fromEntries(new URLSearchParams(queryPart || ''));
   const seg = pathPart.split('/').filter(Boolean);
+  state.adminReload = null;
   renderShell();
+  updateFloatingCart();
   window.scrollTo(0, 0);
   try {
     if (state.boot.needs_setup) return viewSetup(app);
@@ -1262,6 +1377,7 @@ async function router() {
   }
 }
 async function boot() {
+  setupPwaAndConnectivity();
   state.boot = await api('/api/bootstrap');
   state.settings = state.boot.settings;
   state.user = state.boot.user;
@@ -1275,6 +1391,91 @@ window.addEventListener('hashchange', router);
 boot().then(() => { renderShell(); router(); }).catch(e => {
   $('#app').innerHTML = `<div class="container section"><div class="empty error-box"><div class="ic">⚠️</div><h3>${esc(friendlyError(e))}</h3><button class="btn" onclick="location.reload()">↻ ${state.lang === 'ar' ? 'إعادة المحاولة' : 'Retry'}</button></div></div>`;
 });
+
+/* ===== PWA, connectivity & admin live alerts ===== */
+function setupPwaAndConnectivity() {
+  if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
+    navigator.serviceWorker.register('/sw.js').catch(() => {});
+  }
+  window.addEventListener('beforeinstallprompt', e => {
+    e.preventDefault();
+    state.installPrompt = e;
+    if (!localStorage.getItem('installDismissed') && (location.hash === '#/' || location.hash === '')) router();
+  });
+  window.addEventListener('appinstalled', () => { state.installPrompt = null; toast('📲 ✓', 'success'); });
+  let enhanceTimer;
+  new MutationObserver(() => {
+    clearTimeout(enhanceTimer);
+    enhanceTimer = setTimeout(() => { observeReveals($('#app')); enhanceTables($('#app')); }, 60);
+  }).observe($('#app'), { childList: true, subtree: true });
+  const bar = $('#offline-bar');
+  const syncOnline = () => { if (bar) bar.hidden = navigator.onLine; };
+  window.addEventListener('online', syncOnline);
+  window.addEventListener('offline', syncOnline);
+  syncOnline();
+}
+function enhanceTables(root) {
+  if (!root) return;
+  $$('table.tbl', root).forEach(table => {
+    const headRow = [...table.rows].find(r => r.querySelector('th'));
+    if (!headRow) return;
+    const labels = [...headRow.cells].map(c => c.textContent.trim());
+    [...table.rows].forEach(row => {
+      if (row === headRow) return;
+      [...row.cells].forEach((cell, i) => { if (labels[i]) cell.dataset.label = labels[i]; });
+    });
+    table.classList.add('cards-mobile');
+  });
+}
+const adminSoundOn = () => localStorage.getItem('adminSound') !== '0';
+function playOrderBeep() {
+  if (!adminSoundOn()) return;
+  try {
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    if (!Ctx) return;
+    const ctx = playOrderBeep.ctx || (playOrderBeep.ctx = new Ctx());
+    if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+    [880, 1174].forEach((freq, i) => {
+      const osc = ctx.createOscillator(), gain = ctx.createGain();
+      osc.frequency.value = freq; osc.type = 'sine';
+      gain.gain.setValueAtTime(0.0001, ctx.currentTime + i * 0.16);
+      gain.gain.exponentialRampToValueAtTime(0.16, ctx.currentTime + i * 0.16 + 0.03);
+      gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + i * 0.16 + 0.34);
+      osc.connect(gain).connect(ctx.destination);
+      osc.start(ctx.currentTime + i * 0.16); osc.stop(ctx.currentTime + i * 0.16 + 0.36);
+    });
+  } catch {}
+}
+function setAdminBadge(count) {
+  state.adminLive.newCount = count;
+  $$('.admin-new-badge').forEach(b => { b.textContent = count; b.style.display = count ? 'grid' : 'none'; });
+  const base = S('restaurant_name') || document.title.replace(/^\(\d+\)\s*/, '');
+  document.title = count ? `(${count}) ${base}` : base;
+}
+async function pollAdminLive() {
+  if (!state.user || !isStaffUser() || document.hidden) return;
+  if (!location.hash.startsWith('#/admin')) return;
+  try {
+    const d = await api('/api/admin/live');
+    const latestId = d.latest_order?.id || null;
+    const isNewArrival = state.adminLive.started && latestId && latestId !== state.adminLive.latestId;
+    state.adminLive.latestId = latestId;
+    setAdminBadge(d.new_orders || 0);
+    if (isNewArrival) {
+      playOrderBeep();
+      toast(`🆕 ${state.lang === 'ar' ? 'طلب جديد' : 'New order'} ${d.latest_order.code} — ${money(d.latest_order.total)}`,
+        'success', { label: t('orders'), onClick: () => { location.hash = '#/admin/orders'; } });
+      if (state.adminReload) state.adminReload();
+    }
+    state.adminLive.started = true;
+  } catch {}
+}
+function startAdminLive() {
+  if (state.adminLive.timer) return;
+  pollAdminLive();
+  state.adminLive.timer = setInterval(pollAdminLive, 20000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) pollAdminLive(); });
+}
 
 /* ===== Admin panel ===== */
 const ADMIN_SECTIONS = [
@@ -1313,7 +1514,7 @@ async function viewAdmin(app, section, params) {
     [state.lang === 'ar' ? 'النظام' : 'System', ['reports', 'notifications', 'settings', 'audit']],
   ];
   const byKey = Object.fromEntries(visible.map(v => [v[0], v]));
-  const navItem = ([key, ic, label]) => `<a href="#/admin/${key}" class="${section === key ? 'active' : ''}"><span class="nav-ic">${ic}</span><span>${t(label)}</span></a>`;
+  const navItem = ([key, ic, label]) => `<a href="#/admin/${key}" class="${section === key ? 'active' : ''}"><span class="nav-ic">${ic}</span><span>${t(label)}</span>${key === 'orders' ? '<span class="badge-dot admin-new-badge" style="display:none">0</span>' : ''}</a>`;
   app.innerHTML = `<div class="container admin-wrap">
     <aside class="sidebar">
       <div class="sidebar-user"><span class="avatar">${esc(state.user.name[0] || '؟')}</span>
@@ -1326,6 +1527,16 @@ async function viewAdmin(app, section, params) {
       <div class="sidebar-group">${state.lang === 'ar' ? 'الموقع' : 'Storefront'}</div>
       <a href="#/"><span class="nav-ic">🏠</span><span>${t('home')}</span></a>
       </nav>
+      <div class="admin-tools">
+        <div class="admin-search">
+          <input class="input" id="admin-global-q" type="search" autocomplete="off"
+            placeholder="🔎 ${state.lang === 'ar' ? 'بحث عام: طلب، منتج، عميل…' : 'Search orders, products, customers…'}"
+            aria-label="${state.lang === 'ar' ? 'بحث عام في الإدارة' : 'Global admin search'}">
+          <div class="admin-search-results" id="admin-global-results" hidden></div>
+        </div>
+        <button class="btn ghost sm admin-sound" id="admin-sound" aria-pressed="${adminSoundOn()}">
+          ${adminSoundOn() ? '🔔' : '🔕'} ${state.lang === 'ar' ? 'تنبيه الطلبات' : 'Order alerts'}</button>
+      </div>
     </aside>
     <section id="admin-body"><div class="spinner"></div></section>
   </div>`;
@@ -1334,7 +1545,56 @@ async function viewAdmin(app, section, params) {
     coupons: adminCoupons, customers: adminCustomers, staff: adminStaff, roles: adminRoles, branches: adminBranches,
     payments: adminPayments, reviews: adminReviews, reports: adminReports, notifications: adminNotifications,
     settings: adminSettings, audit: adminAudit };
+  bindAdminTools(app);
+  startAdminLive();
+  setAdminBadge(state.adminLive.newCount || 0);
   await views[section](body, params);
+  enhanceTables(body);
+  observeReveals(body);
+}
+function bindAdminTools(app) {
+  const soundBtn = $('#admin-sound', app);
+  if (soundBtn) soundBtn.onclick = () => {
+    const next = !adminSoundOn();
+    localStorage.setItem('adminSound', next ? '1' : '0');
+    soundBtn.setAttribute('aria-pressed', String(next));
+    soundBtn.innerHTML = `${next ? '🔔' : '🔕'} ${state.lang === 'ar' ? 'تنبيه الطلبات' : 'Order alerts'}`;
+    if (next) playOrderBeep();
+    toast(next ? (state.lang === 'ar' ? 'تنبيه صوتي للطلبات الجديدة مفعّل' : 'New-order sound on')
+               : (state.lang === 'ar' ? 'تنبيه الطلبات صامت' : 'Order alerts muted'));
+  };
+  const input = $('#admin-global-q', app), results = $('#admin-global-results', app);
+  if (!input || !results) return;
+  let timer;
+  input.oninput = () => {
+    clearTimeout(timer);
+    const q = input.value.trim();
+    if (q.length < 2) { results.hidden = true; results.innerHTML = ''; return; }
+    timer = setTimeout(async () => {
+      try {
+        const d = await api('/api/admin/search?q=' + encodeURIComponent(q));
+        const group = (title, items) => items.length
+          ? `<div class="asr-group">${title}</div>` + items.join('') : '';
+        results.innerHTML =
+          group('📦 ' + t('orders'), d.orders.map(o =>
+            `<a href="#/admin/orders?q=${encodeURIComponent(o.code)}"><b>${esc(o.code)}</b><small>${esc(o.customer_name)} · ${money(o.total)}</small>${statusPill(o.status)}</a>`)) +
+          group('🍽️ ' + t('products'), d.products.map(pr =>
+            `<a href="#/admin/products?q=${encodeURIComponent(state.lang === 'ar' ? pr.name_ar : (pr.name_en || pr.name_ar))}"><b>${esc(state.lang === 'ar' ? pr.name_ar : (pr.name_en || pr.name_ar))}</b><small>${money(pr.price)}</small></a>`)) +
+          group('👥 ' + t('customers'), d.customers.map(c =>
+            `<a href="#/admin/customers?q=${encodeURIComponent(c.phone || c.name)}"><b>${esc(c.name)}</b><small>${esc(c.phone || c.email || '')}</small></a>`)) ||
+          `<div class="asr-empty">${t('no_results')}</div>`;
+        results.hidden = false;
+        $$('a', results).forEach(a => a.onclick = () => { results.hidden = true; });
+      } catch (e) {
+        results.innerHTML = `<div class="asr-empty">${esc(friendlyError(e))}</div>`;
+        results.hidden = false;
+      }
+    }, 300);
+  };
+  input.onfocus = () => { if (results.innerHTML) results.hidden = false; };
+  document.addEventListener('click', e => {
+    if (!e.target.closest('.admin-search')) results.hidden = true;
+  }, { once: true });
 }
 function adminHead(title, actions = '') {
   return `<div class="spread admin-head"><h2>${title}</h2><div class="flex">${actions}</div></div>`;
@@ -1343,11 +1603,16 @@ async function adminDashboard(body) {
   const d = await api('/api/admin/dashboard');
   const max = Math.max(1, ...d.series.map(x => x.sales));
   let statIdx = 0;
-  const stat = (ic, label, value) => `<div class="card stat tone-${(statIdx++ % 4) + 1}"><div class="ic">${ic}</div><div class="stat-text"><b>${value}</b><span class="muted">${label}</span></div></div>`;
+  const delta = (nowV, prevV) => {
+    if (!prevV) return nowV ? `<span class="delta up">▲ ${state.lang === 'ar' ? 'جديد اليوم' : 'new today'}</span>` : '';
+    const pct = Math.round((nowV - prevV) / prevV * 100);
+    return `<span class="delta ${pct >= 0 ? 'up' : 'down'}">${pct >= 0 ? '▲' : '▼'} ${Math.abs(pct)}% ${state.lang === 'ar' ? 'عن أمس' : 'vs yesterday'}</span>`;
+  };
+  const stat = (ic, label, value, sub = '') => `<div class="card stat tone-${(statIdx++ % 4) + 1}"><div class="ic">${ic}</div><div class="stat-text"><b>${value}</b><span class="muted">${label}</span>${sub}</div></div>`;
   body.innerHTML = adminHead('📊 ' + t('dashboard')) + `
     <div class="grid grid-4">
-      ${stat('💰', t('sales') + ' — ' + t('today'), money(d.today_sales))}
-      ${stat('📦', t('orders') + ' — ' + t('today'), d.today_orders)}
+      ${stat('💰', t('sales') + ' — ' + t('today'), money(d.today_sales), delta(d.today_sales, d.yesterday_sales || 0))}
+      ${stat('📦', t('orders') + ' — ' + t('today'), d.today_orders, delta(d.today_orders, d.yesterday_orders || 0))}
       ${stat('🆕', t('new_orders'), d.new_orders)}
       ${stat('🧾', t('avg_order'), money(d.avg_order))}
       ${stat('📈', t('sales') + ' — ' + t('week'), money(d.week_sales))}
@@ -1370,19 +1635,52 @@ async function adminDashboard(body) {
         ${d.top_products.map(p => `<tr><td>${esc(state.lang === 'ar' ? p.name_ar : p.name_en)}</td><td>${p.qty}</td><td>${money(p.revenue)}</td></tr>`).join('')}</table></div>`
         : `<p class="muted">${t('no_results')}</p>`}</div>
     </div>
+    <div class="card mt"><h3>🧭 ${state.lang === 'ar' ? 'توزيع حالات الطلبات' : 'Order status distribution'}</h3>
+      ${(() => {
+        const counts = d.status_counts || {};
+        const totalCount = Math.max(1, Object.values(counts).reduce((a, b) => a + b, 0));
+        return Object.keys(STATUS_LABEL.ar).filter(st => counts[st]).map(st => `
+          <div class="status-bar-row"><span class="sbr-label">${statusPill(st)}</span>
+            <span class="sbr-track"><span class="sbr-fill st-fill-${st}" style="width:${Math.round(counts[st] / totalCount * 100)}%"></span></span>
+            <b>${counts[st]}</b></div>`).join('') || `<p class="muted">${t('no_orders')}</p>`;
+      })()}
+    </div>
     <div class="card mt"><div class="spread"><h3>📦 ${t('recent_orders')}</h3><a class="btn ghost sm" href="#/admin/orders">${t('view_all')}</a></div>
-      ${d.recent_orders.length ? `<div class="tbl-wrap"><table class="tbl"><tr><th>${t('order_code')}</th><th>${t('name')}</th><th>${t('status')}</th><th>${t('total')}</th><th>${state.lang === 'ar' ? 'الوقت' : 'Time'}</th></tr>
-      ${d.recent_orders.map(o => `<tr><td><b>${esc(o.code)}</b></td><td>${esc(o.customer_name)}</td><td>${statusPill(o.status)}</td><td>${money(o.total)}</td><td>${fmtDate(o.created_at)}</td></tr>`).join('')}</table></div>`
+      ${d.recent_orders.length ? `<div class="tbl-wrap"><table class="tbl"><tr><th>${t('order_code')}</th><th>${t('name')}</th><th>${t('status')}</th><th>${t('total')}</th><th>${state.lang === 'ar' ? 'الوقت' : 'Time'}</th><th>${state.lang === 'ar' ? 'إجراءات' : 'Actions'}</th></tr>
+      ${d.recent_orders.map(o => `<tr><td><b>${esc(o.code)}</b></td><td>${esc(o.customer_name)}<div class="small muted">${esc(o.phone || '')}</div></td><td>${statusPill(o.status)}</td><td>${money(o.total)}</td><td>${fmtDate(o.created_at)}</td>
+        <td><div class="flex" style="flex-wrap:nowrap">
+          ${can('orders.manage') && o.status === 'new' ? `<button class="btn sm" data-quick-status="confirmed" data-order-id="${o.id}">✓ ${STATUS_LABEL[state.lang].confirmed}</button>` : ''}
+          ${can('orders.manage') && o.status === 'confirmed' ? `<button class="btn sm" data-quick-status="preparing" data-order-id="${o.id}">👨‍🍳 ${STATUS_LABEL[state.lang].preparing}</button>` : ''}
+          ${o.phone ? `<button class="icon-btn" style="width:38px;height:38px" data-copy-phone="${esc(o.phone)}" title="${state.lang === 'ar' ? 'نسخ الهاتف' : 'Copy phone'}" aria-label="${state.lang === 'ar' ? 'نسخ الهاتف' : 'Copy phone'}">📋</button>
+          <a class="icon-btn" style="width:38px;height:38px" target="_blank" rel="noopener" href="https://wa.me/${String(o.phone).replace(/[^\d]/g, '')}" title="WhatsApp" aria-label="WhatsApp">💬</a>` : ''}
+          <button class="icon-btn" style="width:38px;height:38px" data-invoice-id="${o.id}" title="${t('invoice')}" aria-label="${t('invoice')}">🧾</button>
+        </div></td></tr>`).join('')}</table></div>`
       : `<p class="muted">${t('no_orders')}</p>`}</div>`;
+  state.adminReload = () => adminDashboard(body);
+  $$('[data-quick-status]', body).forEach(b => b.onclick = async () => {
+    busy(b);
+    try {
+      await api('/api/admin/orders/' + b.dataset.orderId, { method: 'PATCH', body: { status: b.dataset.quickStatus } });
+      toast(t('saved') + ' ✓', 'success');
+      pollAdminLive();
+      adminDashboard(body);
+    } catch (e) { toast(friendlyError(e), 'error'); busy(b, false); }
+  });
+  $$('[data-copy-phone]', body).forEach(b => b.onclick = () => copyText(b.dataset.copyPhone, b.dataset.copyPhone));
+  $$('[data-invoice-id]', body).forEach(b => b.onclick = async () => {
+    try { const { order } = await api('/api/admin/orders/' + b.dataset.invoiceId); showInvoice(order); }
+    catch (e) { toast(friendlyError(e), 'error'); }
+  });
+  enhanceTables(body);
 }
-async function adminOrders(body) {
-  let status = '', q = '', from = '', to = '';
+async function adminOrders(body, params = {}) {
+  let status = params.status || '', q = params.q || '', from = '', to = '';
   body.innerHTML = adminHead('📦 ' + t('orders'),
     can('reports.export') ? `<a class="btn ghost sm" href="/api/admin/export/orders">⬇️ CSV</a>` : '') + `
     <div class="toolbar">
-      <input class="input grow" id="o-q" placeholder="🔎 ${state.lang === 'ar' ? 'رقم الطلب أو اسم العميل أو الهاتف' : 'Order code, customer or phone'}">
+      <input class="input grow" id="o-q" value="${esc(q)}" placeholder="🔎 ${state.lang === 'ar' ? 'رقم الطلب أو اسم العميل أو الهاتف' : 'Order code, customer or phone'}">
       <select class="input" id="o-status" style="width:auto"><option value="">${t('status')}: ${t('all')}</option>
-        ${Object.keys(STATUS_LABEL.ar).map(st => `<option value="${st}">${STATUS_LABEL[state.lang][st]}</option>`).join('')}</select>
+        ${Object.keys(STATUS_LABEL.ar).map(st => `<option value="${st}" ${st === status ? 'selected' : ''}>${STATUS_LABEL[state.lang][st]}</option>`).join('')}</select>
       <input class="input" type="date" id="o-from" style="width:auto"><input class="input" type="date" id="o-to" style="width:auto">
     </div><div id="o-list"><div class="spinner"></div></div>`;
   let staffList = [];
@@ -1398,10 +1696,24 @@ async function adminOrders(body) {
         <td>${statusPill(o.status)}</td>
         <td>${esc(state.lang === 'ar' ? o.payment_name_ar : o.payment_name_en)}<div class="small muted">${esc(o.payment_status)}</div></td>
         <td><b>${money(o.total)}</b></td><td class="small">${fmtDate(o.created_at)}</td>
-        <td><button class="btn ghost sm" data-order="${o.id}">${state.lang === 'ar' ? 'التفاصيل' : 'Details'}</button></td></tr>`).join('')}
+        <td><div class="flex" style="flex-wrap:nowrap">
+          ${can('orders.manage') && o.status === 'new' ? `<button class="btn sm" data-quick-status="confirmed" data-order-id="${o.id}">✓</button>` : ''}
+          ${o.phone ? `<button class="icon-btn" style="width:38px;height:38px" data-copy-phone="${esc(o.phone)}" aria-label="${state.lang === 'ar' ? 'نسخ الهاتف' : 'Copy phone'}">📋</button>
+          <a class="icon-btn" style="width:38px;height:38px" target="_blank" rel="noopener" href="https://wa.me/${String(o.phone).replace(/[^\d]/g, '')}" aria-label="WhatsApp">💬</a>` : ''}
+          <button class="btn ghost sm" data-order="${o.id}">${state.lang === 'ar' ? 'التفاصيل' : 'Details'}</button></div></td></tr>`).join('')}
       </table></div>` : `<div class="empty"><div class="ic">📦</div><h3>${t('no_orders')}</h3></div>`;
     $$('[data-order]', body).forEach(b => b.onclick = () => orderDetailModal(orders.find(o => o.id === b.dataset.order), staffList, load));
+    $$('[data-copy-phone]', body).forEach(b => b.onclick = () => copyText(b.dataset.copyPhone, b.dataset.copyPhone));
+    $$('[data-quick-status]', body).forEach(b => b.onclick = async () => {
+      busy(b);
+      try {
+        await api('/api/admin/orders/' + b.dataset.orderId, { method: 'PATCH', body: { status: b.dataset.quickStatus } });
+        toast(t('saved') + ' ✓', 'success'); pollAdminLive(); load();
+      } catch (e) { toast(friendlyError(e), 'error'); busy(b, false); }
+    });
+    enhanceTables(body);
   };
+  state.adminReload = load;
   let timer;
   $('#o-q').oninput = e => { q = e.target.value; clearTimeout(timer); timer = setTimeout(load, 350); };
   $('#o-status').onchange = e => { status = e.target.value; load(); };
@@ -1419,7 +1731,8 @@ function orderDetailModal(o, staffList, reload) {
     ${o.scheduled_at ? ' · 🕐 ' + esc(o.scheduled_at.replace('T', ' ')) : ''}</p>
     <div class="grid grid-2">
       <div><b>👤 ${esc(o.customer_name)}</b><div class="small">📞 <a href="tel:${esc(o.phone)}">${esc(o.phone)}</a>
-        ${o.phone ? `· <a target="_blank" rel="noopener" href="https://wa.me/${String(o.phone).replace(/[^\d]/g, '')}">💬 WhatsApp</a>` : ''}</div>
+        ${o.phone ? `· <button class="link-btn" id="od-copy-phone">📋 ${state.lang === 'ar' ? 'نسخ' : 'Copy'}</button>
+        · <a target="_blank" rel="noopener" href="https://wa.me/${String(o.phone).replace(/[^\d]/g, '')}">💬 WhatsApp</a>` : ''}</div>
         <div class="small">${o.fulfillment === 'delivery' ? '🛵 ' + esc(o.address) : '🏪 ' + t('pickup') + ' — ' + esc(state.lang === 'ar' ? o.branch_name_ar : o.branch_name_en)}</div>
         ${o.lat && o.lng ? `<a class="small" target="_blank" rel="noopener" href="https://maps.google.com/?q=${o.lat},${o.lng}">🗺️ ${state.lang === 'ar' ? 'موقع العميل' : 'Customer location'}</a>` : ''}
         ${o.notes ? `<div class="small">📝 ${esc(o.notes)}</div>` : ''}</div>
@@ -1455,6 +1768,8 @@ function orderDetailModal(o, staffList, reload) {
       <span class="small muted">— ${fmtDate(h.created_at)}${h.note ? ' · ' + esc(h.note) : ''}</span></div>`).join('')}</div>
   `, true);
   $$('[data-close]', box).forEach(el => el.onclick = closeModal);
+  const copyBtn = $('#od-copy-phone', box);
+  if (copyBtn) copyBtn.onclick = () => copyText(o.phone, o.phone);
   $('#od-invoice', box).onclick = () => showInvoice(o);
   const saveBtn = $('#od-save', box);
   if (saveBtn) saveBtn.onclick = async () => {
@@ -1502,7 +1817,7 @@ function crudModal({ title, fields, item, onSave, wide }) {
 async function crudSection(body, cfg) {
   body.innerHTML = adminHead(cfg.icon + ' ' + cfg.title,
     (cfg.extraActions || '') + (cfg.canEdit ? `<button class="btn sm" id="crud-add">➕ ${t('add')}</button>` : '')) +
-    `<div class="toolbar"><input class="input grow" id="crud-q" placeholder="🔎 ${t('search_admin')}"></div>
+    `<div class="toolbar"><input class="input grow" id="crud-q" value="${esc(cfg.initialQ || '')}" placeholder="🔎 ${t('search_admin')}" aria-label="${t('search_admin')}"></div>
      <div id="crud-list"><div class="spinner"></div></div>`;
   let items = [];
   const load = async () => {
@@ -1567,10 +1882,10 @@ async function adminCategories(body) {
     afterSave: () => boot().then(renderShell),
   });
 }
-async function adminProducts(body) {
+async function adminProducts(body, params = {}) {
   const cats = state.categories;
   await crudSection(body, {
-    icon: '🍽️', title: t('products'), endpoint: '/api/admin/products', canEdit: can('products.manage'), wide: true,
+    icon: '🍽️', title: t('products'), endpoint: '/api/admin/products', canEdit: can('products.manage'), wide: true, initialQ: params.q || '',
     extraActions: can('products.manage') ? `
       <a class="btn ghost sm" href="/api/admin/export/products">⬇️ CSV</a>
       <button class="btn ghost sm" id="prod-export-json">⬇️ JSON</button>
@@ -1749,10 +2064,10 @@ async function adminBranches(body) {
   });
 }
 
-async function adminCustomers(body) {
+async function adminCustomers(body, params = {}) {
   body.innerHTML = adminHead('👥 ' + t('customers'),
     can('reports.export') ? `<a class="btn ghost sm" href="/api/admin/export/customers">⬇️ CSV</a>` : '') + `
-    <div class="toolbar"><input class="input grow" id="cu-q" placeholder="🔎 ${t('search_admin')}"></div>
+    <div class="toolbar"><input class="input grow" id="cu-q" value="${esc(params.q || '')}" placeholder="🔎 ${t('search_admin')}" aria-label="${t('search_admin')}"></div>
     <div id="cu-list"><div class="spinner"></div></div>`;
   const load = async () => {
     const { customers } = await api('/api/admin/customers?q=' + encodeURIComponent($('#cu-q').value));

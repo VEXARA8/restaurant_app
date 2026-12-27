@@ -286,7 +286,7 @@ function updateFloatingCart() {
   if (!show) return;
   bar.innerHTML = `<button class="fc-main" id="fc-open" aria-label="${t('cart')}">
       <span class="fc-count">${cartCount()}</span>
-      <span class="fc-text"><b>${t('cart')}</b><small>${money(cartEstimate())}</small></span></button>
+      <span class="fc-text"><b>${t('cart')} · ${money(cartEstimate())}</b></span></button>
     <a class="fc-checkout" href="#/checkout">${t('checkout')} ←</a>`;
   $('#fc-open').onclick = openCartDrawer;
 }
@@ -443,12 +443,10 @@ function renderShell() {
 
 /* ===== Product card ===== */
 function productCard(p) {
-  const tags = [
-    p.discount_percent ? `<span class="tag sale">-${p.discount_percent}%</span>` : '',
-    p.is_bestseller ? `<span class="tag best">⭐ ${state.lang === 'ar' ? 'الأكثر مبيعًا' : 'Bestseller'}</span>` : '',
-    p.is_new ? `<span class="tag new">${state.lang === 'ar' ? 'جديد' : 'New'}</span>` : '',
-    p.is_featured ? `<span class="tag feat">${state.lang === 'ar' ? 'مميز' : 'Featured'}</span>` : '',
-  ].join('');
+  const tags = p.discount_percent ? `<span class="tag sale">-${p.discount_percent}%</span>`
+    : p.is_bestseller ? `<span class="tag best">⭐ ${state.lang === 'ar' ? 'الأكثر مبيعًا' : 'Bestseller'}</span>`
+    : p.is_new ? `<span class="tag new">${state.lang === 'ar' ? 'جديد' : 'New'}</span>`
+    : p.is_featured ? `<span class="tag feat">${state.lang === 'ar' ? 'مميز' : 'Featured'}</span>` : '';
   const out = p.track_stock && p.stock <= 0;
   const inCart = cartQtyOf(p.id);
   return `<article class="product">
@@ -458,7 +456,7 @@ function productCard(p) {
       <a href="#/product/${p.id}"><h3>${esc(L(p, 'name'))}</h3></a>
       ${p.rating ? `<div class="small"><span class="stars">${stars(p.rating)}</span> ${p.rating} (${p.rating_count})</div>` : ''}
       <p class="desc">${esc(L(p, 'desc'))}</p>
-      ${dishTags(p).length ? `<div class="dish-tags">${dishTags(p).map(x => `<span class="dish-tag">${esc(x)}</span>`).join('')}</div>` : ''}
+      ${dishTags(p).length ? `<div class="dish-tags">${dishTags(p).slice(0, 1).map(x => `<span class="dish-tag">${esc(x)}</span>`).join('')}</div>` : ''}
       <div class="small muted meta-row">${p.prep_minutes} ${t('prep')}${p.sold ? ` · ${p.sold} ${state.lang === 'ar' ? 'طلب' : 'orders'}` : ''}
         <button class="link-btn quick-view-btn" data-quick-view="${p.id}">${state.lang === 'ar' ? 'عرض سريع' : 'Quick view'}</button></div>
       <div class="spread price-row">
@@ -589,7 +587,6 @@ async function viewHome(app) {
   app.innerHTML = `<div class="container">
     <section class="hero">${imgTag(s.hero_image, '', 'bg')}
       <div class="hero-in">
-        <span class="tag feat" style="font-size:.9rem">${esc(S('restaurant_name'))}</span>
         <h1>${esc(S('tagline'))}</h1>
         <p>${esc(S('about'))}</p>
         <div class="cta"><a class="btn" href="#/menu">${t('browse_menu')}</a>
@@ -598,7 +595,6 @@ async function viewHome(app) {
           <input class="input" id="hero-q" type="search" placeholder="${t('search')}" aria-label="${t('search')}">
           <button class="btn" type="submit">${state.lang === 'ar' ? 'ابحث' : 'Search'}</button>
         </form>
-        <div class="hero-stats" id="hero-stats"></div>
       </div>
     </section>
     <div id="offers-ticker"></div>
@@ -612,7 +608,7 @@ async function viewHome(app) {
     <section class="section"><div class="grid grid-2">
       <div class="card"><div class="kicker" style="color:var(--primary);font-weight:800">${t('about')}</div>
         <h2>${esc(S('restaurant_name'))}</h2><p>${esc(S('about'))}</p>
-        <div class="grid" style="gap:.8rem;margin-top:1rem">
+        <div class="features-grid">
           ${String(S('features') || '').split('|').filter(Boolean).map((f, i) => `
             <div class="feature"><div class="ic">${['🌿', '🛵', '💰', '💬', '⭐', '👨‍🍳'][i % 6]}</div><div><b>${esc(f)}</b></div></div>`).join('')}
         </div></div>
@@ -639,17 +635,13 @@ async function viewHome(app) {
     api('/api/coupons/public').catch(() => ({ coupons: [] })),
   ]);
   const all = [...sale.products, ...best.products, ...feat.products, ...fresh.products];
-  $('#hero-stats').innerHTML = `
-    <div><b>${state.categories.length}</b><span>${t('categories')}</span></div>
-    <div><b>${state.branches.length}</b><span>${t('branches')}</span></div>
-    <div><b>${reviews.reviews.length ? (reviews.reviews.reduce((a, r) => a + r.rating, 0) / reviews.reviews.length).toFixed(1) + ' ★' : '—'}</b><span>${t('reviews')}</span></div>`;
   const block = (kicker, title, link, products) => products.length ? `
     <section class="section" style="padding-top:.4rem">${sectionHead(kicker, title, link)}
     <div class="grid grid-3">${products.slice(0, 6).map(productCard).join('')}</div></section>` : '';
   $('#home-sections').innerHTML =
     (coupons.coupons.length ? `<section class="section" style="padding-top:.4rem">${sectionHead('', t('offers_title'))}
       <div class="grid grid-3">${coupons.coupons.map(c => `<div class="card center">
-        <div style="font-size:2rem">🎟️</div><h3>${esc(L(c, 'name') || c.code)}</h3>
+        <div style="font-size:1.4rem">🎟️</div><h3>${esc(L(c, 'name') || c.code)}</h3>
         <p class="muted">${c.type === 'percent' ? c.value + '%' : money(c.value)} ${t('discount')}${c.min_order ? ' · ' + t('min_order') + ' ' + money(c.min_order) : ''}${c.ends_at ? ' · ' + t('until') + ' ' + fmtDate(c.ends_at) : ''}</p>
         ${c.ends_at ? `<div class="coupon-countdown" data-countdown="${esc(c.ends_at)}"></div>` : ''}
         <button class="chip" data-copy="${esc(c.code)}">${t('offer_code')}: <b>${esc(c.code)}</b></button></div>`).join('')}</div></section>` : '') +

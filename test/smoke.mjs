@@ -306,6 +306,172 @@ try {
     appJs7.includes('statusHtml') && appJs7.includes('loadCartExtras') && appJs7.includes('shareProduct')
     && appJs7.includes('lastOrder') && appJs7.includes('co-slot') && appJs7.includes('attention-grid'));
 
+
+  /* جولة الحجوزات والمناسبات والإحالة والإدارة الأقوى */
+  await customer('GET', '/api/bootstrap');
+  r = await customer('POST', '/api/auth/login', { identifier: 'cust@test.local', password: 'new-cust-pass-1' });
+  check('إعادة دخول العميل بعد تغيير كلمة المرور', r.status === 200);
+  const reserveAt = new Date(Date.now() + 3 * 3600e3).toISOString();
+  r = await customer('POST', '/api/reservations', { customer_name: 'عميل', phone: '01000000002',
+    branch_id: branchId, reserved_at: reserveAt, guests: 4, notes: 'مكان هادي' });
+  check('حجز طاولة برقم وحالة قيد المراجعة لا تأكيد كاذب',
+    r.status === 200 && r.data.reservation.status === 'pending' && r.data.reservation.code.startsWith('T-')
+    && r.data.message.includes('قيد المراجعة'), JSON.stringify(r.data).slice(0, 200));
+  const reservation = r.data.reservation;
+  r = await customer('POST', '/api/reservations', { customer_name: 'عميل', phone: '01000000002',
+    branch_id: branchId, reserved_at: reserveAt, guests: 99 });
+  check('رفض حجز فوق أقصى عدد أفراد', r.status === 400);
+  r = await customer('POST', '/api/reservations', { customer_name: 'عميل', phone: '01000000002',
+    branch_id: branchId, reserved_at: new Date(Date.now() - 3600e3).toISOString(), guests: 2 });
+  check('رفض حجز في الماضي', r.status === 400);
+  r = await guest('GET', `/api/reservations/track?code=${reservation.code}&phone=01000000002`);
+  check('تتبع الحجز برقمه والهاتف', r.status === 200 && r.data.reservation.code === reservation.code);
+  r = await kitchen('GET', '/api/admin/reservations');
+  check('المطبخ ممنوع من إدارة الحجوزات', r.status === 403);
+  r = await customer('GET', '/api/admin/reservations');
+  check('العميل ممنوع من إدارة الحجوزات', r.status === 401 || r.status === 403);
+  r = await admin('GET', '/api/admin/dashboard');
+  check('عدّاد الحجوزات في محتاج انتباهك ونظرة أغنى',
+    r.data.attention.pending_reservations >= 1 && Array.isArray(r.data.top_today) && Array.isArray(r.data.peak_hours)
+    && Array.isArray(r.data.top_branches) && typeof r.data.today_avg === 'number');
+  r = await admin('PATCH', '/api/admin/reservations/' + reservation.id, { status: 'confirmed', internal_notes: 'طاولة جنب الشباك' });
+  check('تأكيد الحجز من الإدارة بملاحظة داخلية', r.status === 200 && r.data.reservation.status === 'confirmed');
+  r = await customer('GET', '/api/account/notifications');
+  check('إشعار العميل عند تأكيد الحجز', r.data.notifications.some(n => n.title_ar.includes(reservation.code)));
+  r = await customer('GET', '/api/account/bookings');
+  check('حجوزات العميل في حسابه', r.data.reservations.some(x => x.code === reservation.code));
+  r = await admin('PUT', '/api/admin/settings', { settings: { reservations_enabled: 0 } });
+  r = await guest('POST', '/api/reservations', { customer_name: 'زائر', phone: '01000000009',
+    branch_id: branchId, reserved_at: reserveAt, guests: 2 });
+  check('إيقاف الحجز من الإعدادات يمنع حجزًا جديدًا', r.status === 400);
+  await admin('PUT', '/api/admin/settings', { settings: { reservations_enabled: 1, reservation_max_guests: 12 } });
+  r = await admin('PUT', '/api/admin/settings', { settings: { reservation_max_guests: 0 } });
+  check('رفض أقصى أفراد غير صالح', r.status === 400);
+
+  const eventDate = new Date(Date.now() + 7 * 86400e3).toISOString();
+  r = await customer('POST', '/api/catering', { customer_name: 'عميل', phone: '01000000002',
+    event_date: eventDate, guests: 50, budget: 15000, details: 'عزومة عائلية في البيت، مشويات وسلطات وحلويات' });
+  check('طلب مناسبة يصل بحالة جديد ورقم', r.status === 200 && r.data.catering.status === 'new'
+    && r.data.catering.code.startsWith('C-'), JSON.stringify(r.data).slice(0, 200));
+  const cateringReq = r.data.catering;
+  r = await customer('POST', '/api/catering', { customer_name: 'عميل', phone: '01000000002',
+    event_date: eventDate, guests: 50, details: '' });
+  check('رفض مناسبة بلا تفاصيل', r.status === 400);
+  r = await kitchen('GET', '/api/admin/catering');
+  check('المطبخ ممنوع من إدارة المناسبات', r.status === 403);
+  r = await admin('PATCH', '/api/admin/catering/' + cateringReq.id, { status: 'contacted', internal_notes: 'اتصلنا وهنبعت عرض سعر' });
+  check('تغيير حالة المناسبة وملاحظة داخلية', r.status === 200 && r.data.catering.status === 'contacted');
+  r = await admin('GET', '/api/admin/search?q=' + encodeURIComponent(cateringReq.code));
+  check('بحث الإدارة يشمل المناسبات والحجوزات', r.data.catering.some(c => c.code === cateringReq.code));
+  r = await admin('GET', '/api/admin/search?q=' + encodeURIComponent(reservation.code));
+  check('بحث الإدارة يجد الحجز', r.data.reservations.some(x => x.code === reservation.code));
+  r = await kitchen('GET', '/api/admin/search?q=' + encodeURIComponent(reservation.code));
+  check('بحث المطبخ لا يكشف الحجوزات', r.status === 200 && (r.data.reservations || []).length === 0);
+  r = await admin('GET', '/api/admin/live');
+  check('عدّادات حية للحجوزات والمناسبات', typeof r.data.pending_reservations === 'number' && typeof r.data.new_catering === 'number');
+
+  /* إحالة: كود، تسجيل صديق، أول طلب مسلّم، مرة واحدة فقط */
+  r = await customer('GET', '/api/account/referral');
+  check('كود إحالة للعميل وقيمة نقاط من الإعدادات', !!r.data.referral_code && r.data.referral_points === 50);
+  const refCode = r.data.referral_code;
+  const friend = client();
+  await friend('GET', '/api/bootstrap');
+  r = await friend('POST', '/api/auth/register', { name: 'صديق', email: 'friend@test.local',
+    phone: '01000000012', password: 'friend-pass-1', referral_code: 'WXXXXX' });
+  check('رفض كود إحالة غير صحيح', r.status === 400);
+  r = await friend('POST', '/api/auth/register', { name: 'صديق', email: 'friend@test.local',
+    phone: '01000000012', password: 'friend-pass-1', referral_code: refCode });
+  check('تسجيل صديق بكود إحالة صحيح', r.status === 200 && !!r.data.user.referral_code && r.data.user.referral_code !== refCode);
+  const menuNow = await guest('GET', '/api/products?limit=200');
+  const simpleDish = menuNow.data.products.find(p => !p.track_stock);
+  const friendOrderPayload = { customer_name: 'صديق', phone: '01000000012', branch_id: branchId,
+    fulfillment: 'pickup', items: [{ product_id: simpleDish.id, qty: 1, option_ids: [] }],
+    payment_method: 'cash_pickup', channel: 'web' };
+  const custPointsBefore = (await customer('GET', '/api/auth/me')).data.user.points;
+  r = await friend('POST', '/api/orders', friendOrderPayload);
+  const friendOrder1 = r.data.order;
+  check('أول طلب للصديق المدعو', r.status === 200 && !!friendOrder1);
+  r = await admin('PATCH', '/api/admin/orders/' + friendOrder1.id, { status: 'delivered' });
+  check('تسليم أول طلب للمدعو', r.status === 200);
+  const friendPoints1 = (await friend('GET', '/api/auth/me')).data.user.points;
+  const custPointsAfter = (await customer('GET', '/api/auth/me')).data.user.points;
+  check('نقاط إحالة للطرفين مرة واحدة', friendPoints1 >= 50 && custPointsAfter === custPointsBefore + 50,
+    `friend=${friendPoints1} cust ${custPointsBefore}->${custPointsAfter}`);
+  r = await friend('GET', '/api/account/referral');
+  check('سجل نقاط الإحالة ظاهر للمدعو', r.data.transactions.some(x => x.points === 50));
+  r = await friend('POST', '/api/orders', friendOrderPayload);
+  const friendOrder2 = r.data.order;
+  await admin('PATCH', '/api/admin/orders/' + friendOrder2.id, { status: 'delivered' });
+  const custPointsFinal = (await customer('GET', '/api/auth/me')).data.user.points;
+  check('لا تكرار لمكافأة الإحالة في الطلب الثاني', custPointsFinal === custPointsAfter);
+  r = await admin('PUT', '/api/admin/settings', { settings: { referral_points: -5 } });
+  check('رفض نقاط إحالة سالبة', r.status === 400);
+
+  /* منيو أذكى: وسوم وترتيب تقييم */
+  r = await guest('GET', '/api/products?tag=spicy&limit=200');
+  check('فلتر وسم حار من بيانات الصنف', r.data.products.length > 0 && r.data.products.every(p => p.tags.includes('spicy')));
+  r = await guest('GET', '/api/products?tag=veggie&limit=200');
+  check('فلتر وسم نباتي من بيانات الصنف', r.data.products.every(p => p.tags.includes('veggie')));
+  r = await guest('GET', '/api/products?sort=rating&limit=200');
+  const ratings = r.data.products.map(p => p.rating || 0);
+  check('ترتيب الأعلى تقييمًا تنازلي', ratings.every((v, i) => i === 0 || ratings[i - 1] >= v) && ratings[0] >= 5);
+
+  /* طلبات متأخرة وإجراءات جماعية */
+  await admin('PUT', '/api/admin/settings', { settings: { late_new_minutes: 0.001 } });
+  r = await guest('POST', '/api/orders', { ...friendOrderPayload, customer_name: 'زائر متأخر', phone: '01000000013' });
+  const lateOrder = r.data.order;
+  await sleep(150);
+  r = await admin('GET', '/api/admin/orders?filter=late');
+  check('فلتر الطلبات المتأخرة بعلامة تأخير', r.data.orders.some(o => o.id === lateOrder.id && o.is_late));
+  r = await admin('GET', '/api/admin/dashboard');
+  check('الطلبات المتأخرة في محتاج انتباهك', r.data.attention.late_orders >= 1);
+  await admin('PUT', '/api/admin/settings', { settings: { late_new_minutes: 15, late_confirmed_minutes: 20, late_preparing_minutes: 40 } });
+  r = await guest('POST', '/api/orders', { ...friendOrderPayload, customer_name: 'زائر جماعي', phone: '01000000014' });
+  const bulkOrder2 = r.data.order;
+  r = await customer('POST', '/api/admin/orders/bulk', { ids: [lateOrder.id], action: 'confirm' });
+  check('الإجراء الجماعي ممنوع على العملاء', r.status === 401 || r.status === 403);
+  r = await admin('POST', '/api/admin/orders/bulk', { ids: [lateOrder.id, bulkOrder2.id], action: 'confirm' });
+  check('تأكيد جماعي للطلبات الجديدة', r.status === 200 && r.data.updated === 2);
+  r = await admin('POST', '/api/admin/orders/bulk', { ids: [lateOrder.id], action: 'confirm' });
+  check('التأكيد الجماعي يتخطى غير الجديد بأمان', r.data.updated === 0 && r.data.skipped.length === 1);
+
+  /* منتجات جماعية وتكلفة ووسوم عميل وشرائح وتقارير */
+  const uniqueDish = menuNow.data.products.find(p => p.name_ar === 'طبق اختبار فريد');
+  r = await admin('POST', '/api/admin/products/bulk', { ids: [uniqueDish.id], is_available: 0 });
+  check('إخفاء جماعي للمنتجات', r.status === 200 && r.data.updated === 1);
+  r = await guest('GET', '/api/products?q=' + encodeURIComponent('فريد'));
+  check('المنتج المخفي لا يظهر للعميل', !r.data.products.some(p => p.id === uniqueDish.id));
+  await admin('POST', '/api/admin/products/bulk', { ids: [uniqueDish.id], is_available: 1 });
+  r = await admin('PATCH', '/api/admin/products/' + burger.id + '/quick', { cost_price: 40 });
+  check('تعديل سريع لتكلفة الصنف', r.status === 200 && r.data.product.cost_price === 40);
+  r = await admin('GET', '/api/admin/customers?segment=repeat');
+  check('شريحة العملاء المتكررين من بيانات حقيقية',
+    r.data.customers.some(u => u.email === 'friend@test.local' && u.orders_count >= 2));
+  r = await admin('GET', '/api/admin/customers');
+  const custRow = r.data.customers.find(u => u.email === 'cust@test.local');
+  r = await admin('PATCH', '/api/admin/customers/' + custRow.id, { tags: 'VIP، بيحب الحار', admin_notes: 'ملاحظة داخلية للاختبار' });
+  check('وسوم وملاحظة داخلية على العميل', r.status === 200);
+  r = await customer('GET', '/api/auth/me');
+  check('العميل لا يرى الوسوم أو الملاحظات الداخلية', !('tags' in r.data.user) && !('admin_notes' in r.data.user));
+  r = await admin('GET', '/api/admin/customers?q=' + encodeURIComponent('VIP'));
+  check('بحث العملاء بالوسوم الداخلية للإدارة', r.data.customers.some(u => u.id === custRow.id && u.tags.includes('VIP')));
+  r = await admin('GET', '/api/admin/reports');
+  check('ربح تقريبي بالتكلفة مع عدد بلا تكلفة ومقارنة فترتين',
+    typeof r.data.summary.approx_profit === 'number' && r.data.summary.costed_items >= 1
+    && typeof r.data.summary.uncosted_items === 'number' && !!r.data.compare
+    && typeof r.data.coupons.uses === 'number' && typeof r.data.points.earned === 'number'
+    && r.data.referrals.completed >= 1 && Array.isArray(r.data.best_hours) && Array.isArray(r.data.best_days),
+    JSON.stringify(r.data.summary));
+  r = await admin('GET', '/api/admin/backup');
+  check('النسخة الاحتياطية تشمل الحجوزات والمناسبات',
+    Array.isArray(r.data.tables.reservations) && r.data.tables.reservations.length >= 1
+    && Array.isArray(r.data.tables.catering_requests) && r.data.tables.catering_requests.length >= 1);
+  const appJs8 = await (await fetch(base + '/app.js')).text();
+  check('الواجهة فيها حجز ومناسبات وإحالة وشفته مؤخرًا وفلاتر وسوم',
+    appJs8.includes('viewReserve') && appJs8.includes('viewCatering') && appJs8.includes('recentProducts')
+    && appJs8.includes('data-menu-tag') && appJs8.includes('adminReservations') && appJs8.includes('adminCatering')
+    && appJs8.includes('data-order-quick') && appJs8.includes('data-cu-segment'));
+
   /* صفحات ثابتة وSEO */
   const home = await (await fetch(base + '/')).text();
   check('الواجهة تُخدَّم من الخادم', home.includes('id="app"'));

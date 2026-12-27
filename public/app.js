@@ -57,6 +57,7 @@ const I18N = {
     no_notifications: 'لا توجد إشعارات', mark_read: 'تعليم الكل كمقروء', rating_word: 'تقييم', write_review: 'اكتب رأيك',
     send_review: 'إرسال التقييم', choose_rating: 'اختر عدد النجوم', offer_code: 'استخدم الكود', until: 'حتى',
     on_sale_only: 'العروض فقط', bestseller_only: 'الأكثر مبيعًا فقط', filters: 'فلترة', results: 'نتيجة',
+    reservations: 'حجز طاولة', catering: 'مناسبات وعزومات', referral: 'ادعُ صديقك', bookings: 'حجوزاتي',
   },
   en: { home: 'Home', menu: 'Menu', offers: 'Offers', track: 'Track order', account: 'My account', admin: 'Admin panel',
     login: 'Sign in', register: 'Create account', logout: 'Sign out', cart: 'Cart', order_now: 'Order now',
@@ -103,6 +104,7 @@ const I18N = {
     no_notifications: 'No notifications', mark_read: 'Mark all read', rating_word: 'rating', write_review: 'Write your review',
     send_review: 'Send review', choose_rating: 'Choose stars', offer_code: 'Use code', until: 'until',
     on_sale_only: 'On sale only', bestseller_only: 'Bestsellers only', filters: 'Filter', results: 'results',
+    reservations: 'Book a table', catering: 'Catering & events', referral: 'Invite a friend', bookings: 'My bookings',
   },
 };
 const t = k => (I18N[state.lang] && I18N[state.lang][k]) || I18N.ar[k] || k;
@@ -500,7 +502,10 @@ function renderShell() {
     <a class="logo" href="#/">${s.logo ? `<img src="${esc(s.logo)}" alt="">` : '<span class="mark">🍽️</span>'}
       <span class="logo-text">${esc(S('restaurant_name'))}<small>${esc(S('tagline'))}</small></span></a>
     <nav class="main">
-      ${navLink('#/', t('home'))}${navLink('#/menu', t('menu'))}${navLink('#/menu?sale=1', t('offers'))}${navLink('#/track', t('track'))}
+      ${navLink('#/', t('home'))}${navLink('#/menu', t('menu'))}${navLink('#/menu?sale=1', t('offers'))}
+      ${Number(state.settings.reservations_enabled ?? 1) ? navLink('#/reserve', t('reservations')) : ''}
+      ${Number(state.settings.catering_enabled ?? 1) ? navLink('#/catering', t('catering')) : ''}
+      ${navLink('#/track', t('track'))}
       ${isStaffUser() ? navLink('#/admin', '⚙️ ' + t('admin')) : ''}
     </nav>
     <div class="header-actions">
@@ -519,7 +524,10 @@ function renderShell() {
   $('#footer').innerHTML = `<div class="container"><div class="cols">
     <div><h4>${esc(S('restaurant_name'))}</h4><p>${esc(S('about'))}</p>${socials ? `<h4 class="mt">${t('follow')}</h4>${socials}` : ''}</div>
     <div><h4>${t('quick_links')}</h4>
-      <a href="#/menu">${t('menu')}</a><a href="#/menu?sale=1">${t('offers')}</a><a href="#/track">${t('track')}</a>
+      <a href="#/menu">${t('menu')}</a><a href="#/menu?sale=1">${t('offers')}</a>
+      ${Number(s.reservations_enabled ?? 1) ? `<a href="#/reserve">${t('reservations')}</a>` : ''}
+      ${Number(s.catering_enabled ?? 1) ? `<a href="#/catering">${t('catering')}</a>` : ''}
+      <a href="#/track">${t('track')}</a>
       <a href="#/account">${t('account')}</a><a href="#/page/privacy">${t('privacy')}</a>
       <a href="#/page/terms">${t('terms')}</a><a href="#/page/refund">${t('refund')}</a></div>
     <div><h4>${t('contact')}</h4>
@@ -704,6 +712,14 @@ async function viewHome(app) {
       <div class="cat-rail">${state.categories.map(c => `
         <a class="card cat-card" href="#/menu?category=${c.id}"><div class="ic">${esc(c.icon || '🍽️')}</div><h3>${esc(L(c, 'name'))}</h3></a>`).join('')}
       </div></section>
+    ${(Number(s.reservations_enabled ?? 1) || Number(s.catering_enabled ?? 1)) ? `<section class="section" style="padding-top:.2rem">
+      <div class="grid grid-2 service-cards">
+        ${Number(s.reservations_enabled ?? 1) ? `<a class="card service-card" href="#/reserve"><span class="ic">🪑</span>
+          <span><b>${t('reservations')}</b><small>${ar() ? 'احجز مكانك وهنأكد لك من المطعم' : 'Book your table, we confirm from the restaurant'}</small></span></a>` : ''}
+        ${Number(s.catering_enabled ?? 1) ? `<a class="card service-card" href="#/catering"><span class="ic">🎉</span>
+          <span><b>${t('catering')}</b><small>${ar() ? 'عزومة أو مناسبة؟ ابعت التفاصيل ونتواصل معاك' : 'Send the details and we will contact you'}</small></span></a>` : ''}
+      </div></section>` : ''}
+    <div id="home-recent"></div>
     <div id="home-personal"></div>
     <div id="home-sections">${skeletonGrid(3)}</div>
     <section class="section"><div class="grid grid-2">
@@ -800,6 +816,22 @@ async function viewHome(app) {
       observeReveals(box);
     });
   }
+  (() => {
+    let ids = [];
+    try { ids = JSON.parse(localStorage.getItem('recentProducts') || '[]'); } catch {}
+    if (!Array.isArray(ids) || !ids.length) return;
+    api('/api/products?limit=500').then(({ products }) => {
+      const box = $('#home-recent', app);
+      if (!box || !document.contains(box)) return;
+      const byId = Object.fromEntries(products.map(x => [x.id, x]));
+      const recent = ids.map(id => byId[id]).filter(Boolean).slice(0, 4);
+      if (!recent.length) return;
+      box.innerHTML = `<section class="section" style="padding-top:.4rem">${sectionHead('', ar() ? 'شفته مؤخرًا' : 'Recently viewed', '#/menu')}
+        <div class="grid grid-3">${recent.map(productCard).join('')}</div></section>`;
+      bindProductCards(box, recent, () => viewHome(app));
+      observeReveals(box);
+    }).catch(() => {});
+  })();
   bindInstallBanner(app);
   if (coupons.coupons.length) {
     const items = coupons.coupons.map(c =>
@@ -823,6 +855,10 @@ async function viewHome(app) {
 
 /* ===== Menu ===== */
 function dishTags(p) {
+  if (Array.isArray(p.tags) && p.tags.length) {
+    const labels = { spicy: ar() ? 'حار' : 'Spicy', veggie: ar() ? 'نباتي' : 'Veggie', family: ar() ? 'يكفي العيلة' : 'Family size' };
+    return p.tags.map(x => labels[x]).filter(Boolean).slice(0, 2);
+  }
   const text = ((p.name_ar || '') + ' ' + (p.desc_ar || '') + ' ' + (p.ingredients_ar || '')).toLowerCase();
   const tags = [];
   if (/حار|شطة|سبايسي/.test(text)) tags.push(ar() ? 'حار' : 'Spicy');
@@ -833,6 +869,7 @@ function dishTags(p) {
 }
 async function viewMenu(app, params) {
   let q = params.q || '', sort = 'default', branch = '', sale = !!params.sale, flag = params.flag || '';
+  let tag = ['spicy', 'veggie', 'family'].includes(params.tag) ? params.tag : '';
   let priceMax = 0, activeCat = params.category || '';
   app.innerHTML = `<div class="container section">
     ${sectionHead('', t('menu'))}
@@ -856,6 +893,9 @@ async function viewMenu(app, params) {
       <button class="chip ${sale ? 'active' : ''}" id="m-sale">${t('on_sale_only')}</button>
       <button class="chip ${flag === 'bestseller' ? 'active' : ''}" id="m-best">${t('bestseller_only')}</button>
       <button class="chip ${flag === 'new' ? 'active' : ''}" id="m-new">${ar() ? 'الجديد' : 'New'}</button>
+      <button class="chip ${tag === 'spicy' ? 'active' : ''}" data-menu-tag="spicy">🌶️ ${ar() ? 'حار' : 'Spicy'}</button>
+      <button class="chip ${tag === 'veggie' ? 'active' : ''}" data-menu-tag="veggie">🥗 ${ar() ? 'نباتي' : 'Veggie'}</button>
+      <button class="chip ${tag === 'family' ? 'active' : ''}" data-menu-tag="family">👨‍👩‍👧 ${ar() ? 'يكفي العيلة' : 'Family'}</button>
     </div>
     <div class="flex cat-chips" id="m-cats">
       <button class="chip ${!activeCat ? 'active' : ''}" data-cat="">${t('all')}</button>
@@ -873,15 +913,16 @@ async function viewMenu(app, params) {
     if (branch) qs.set('branch', branch);
     if (sale) qs.set('on_sale', '1');
     if (flag) qs.set('flag', flag);
+    if (tag) qs.set('tag', tag);
     try {
       const data = await api('/api/products?' + qs);
       let products = data.products;
       if (priceMax) products = products.filter(p => p.price <= priceMax);
-      const activeFilters = [q, sale, flag, branch, priceMax].filter(Boolean).length;
+      const activeFilters = [q, sale, flag, branch, priceMax, tag].filter(Boolean).length;
       const counts = {};
       products.forEach(p => { counts[p.category_id] = (counts[p.category_id] || 0) + 1; });
       $$('[data-count-for]', app).forEach(el => { const n = counts[el.dataset.countFor] || 0; el.textContent = n ? n : ''; });
-      const grouped = sort === 'default' && !q;
+      const grouped = sort === 'default' && !q && !tag;
       let html = `<div class="results-bar"><b>${products.length} ${ar() ? 'صنف' : 'items'}${state.categories.length ? ' · ' + state.categories.filter(c => counts[c.id]).length + ' ' + (ar() ? 'قسم' : 'sections') : ''}</b>
         ${activeFilters ? `<button class="chip" id="m-clear">✕ ${ar() ? 'مسح الفلاتر' : 'Clear filters'} (${activeFilters})</button>` : ''}</div>`;
       if (!products.length) {
@@ -931,6 +972,11 @@ async function viewMenu(app, params) {
     $('#m-new').classList.toggle('active', flag === 'new');
     load(false);
   };
+  $$('[data-menu-tag]', app).forEach(b => b.onclick = () => {
+    tag = tag === b.dataset.menuTag ? '' : b.dataset.menuTag;
+    $$('[data-menu-tag]', app).forEach(x => x.classList.toggle('active', x.dataset.menuTag === tag));
+    load(false);
+  });
   $('#m-best').onclick = e => setFlag('bestseller', e.target);
   $('#m-new').onclick = e => setFlag('new', e.target);
   $$('#m-cats [data-cat]').forEach(b => b.onclick = () => {
@@ -950,6 +996,11 @@ async function viewProduct(app, id) {
   try { data = await api('/api/products/' + id); }
   catch (e) { app.innerHTML = `<div class="container section"><div class="empty"><div class="ic">😕</div><h3>${esc(friendlyError(e))}</h3><a class="btn" href="#/menu">${t('menu')}</a></div></div>`; return; }
   const p = data.product;
+  try {
+    const ids = JSON.parse(localStorage.getItem('recentProducts') || '[]').filter(x => x !== p.id);
+    ids.unshift(p.id);
+    localStorage.setItem('recentProducts', JSON.stringify(ids.slice(0, 8)));
+  } catch {}
   const sizes = p.options.filter(o => o.kind === 'size');
   const extras = p.options.filter(o => o.kind === 'extra');
   const removable = String(p.removable_ar || '').split(/[،,]/).map(x => x.trim()).filter(Boolean);
@@ -1477,13 +1528,16 @@ function viewLogin(app) {
     };
   }
 }
-function viewRegister(app) {
+function viewRegister(app, params = {}) {
   app.innerHTML = authCard(t('register'), `
     <form id="reg-form">
       <div class="field"><label>${t('name')} *</label><input class="input" name="name" required autocomplete="name"></div>
       <div class="field"><label>${t('email')} *</label><input class="input" name="email" type="email" required autocomplete="email"></div>
       <div class="field"><label>${t('phone')} *</label><input class="input" name="phone" required autocomplete="tel"></div>
       <div class="field"><label>${t('password')} *</label><input class="input" name="password" type="password" required minlength="8" autocomplete="new-password"></div>
+      <div class="field"><label>${ar() ? 'كود إحالة صديق (اختياري)' : 'Friend referral code (optional)'}</label>
+        <input class="input" name="referral_code" value="${esc(params.ref || '')}" autocomplete="off" placeholder="WXXXXXX">
+        <small class="muted">${ar() ? 'لو صاحبك بعتلك كوده، اكتبه هنا وتكسبوا نقاط بعد أول طلب يوصلك.' : 'If a friend sent you their code, add it and you both earn points after your first delivered order.'}</small></div>
       <button class="btn block">${t('register')}</button>
       <p class="center mt">${t('have_account')} <a href="#/login" style="color:var(--primary);font-weight:800">${t('login')}</a></p>
     </form>`);
@@ -1541,7 +1595,8 @@ async function viewVerify(app, params) {
 async function viewAccount(app, params) {
   if (!state.user) { location.hash = '#/login'; return; }
   const tab = params.tab || 'profile';
-  const tabs = [['profile', '👤 ' + t('profile')], ['orders', '📦 ' + t('my_orders')], ['favorites', '❤️ ' + t('favorites')],
+  const tabs = [['profile', '👤 ' + t('profile')], ['orders', '📦 ' + t('my_orders')], ['bookings', '🪑 ' + t('bookings')],
+    ['referral', '🎁 ' + t('referral')], ['favorites', '❤️ ' + t('favorites')],
     ['addresses', '📍 ' + t('addresses')], ['notifications', '🔔 ' + t('notifications')]];
   app.innerHTML = `<div class="container section">
     <div class="spread mb"><div class="flex"><span class="avatar" style="width:58px;height:58px;font-size:1.4rem">${esc(state.user.name[0] || '؟')}</span>
@@ -1654,6 +1709,56 @@ async function viewAccount(app, params) {
         } catch (err) { toast(friendlyError(err), 'error'); busy(e.currentTarget, false); }
       };
     });
+  } else if (tab === 'bookings') {
+    const d = await api('/api/account/bookings');
+    const resLabel = { pending: ar() ? 'قيد المراجعة' : 'Under review', confirmed: ar() ? 'مؤكد' : 'Confirmed',
+      rejected: ar() ? 'مرفوض' : 'Rejected', cancelled: ar() ? 'ملغي' : 'Cancelled', arrived: ar() ? 'حضر' : 'Arrived' };
+    const catLabel = { new: ar() ? 'جديد' : 'New', contacted: ar() ? 'تم التواصل' : 'Contacted',
+      confirmed: ar() ? 'مؤكد' : 'Confirmed', cancelled: ar() ? 'ملغي' : 'Cancelled' };
+    body.innerHTML = `
+      <div class="spread mb"><h3 style="margin:0">🪑 ${t('reservations')}</h3>
+        ${Number(state.settings.reservations_enabled ?? 1) ? `<a class="btn sm" href="#/reserve">${ar() ? 'حجز جديد' : 'New booking'}</a>` : ''}</div>
+      ${d.reservations.length ? `<div class="grid grid-2">${d.reservations.map(r => `<div class="card">
+        <div class="spread"><b>${esc(r.code)}</b><span class="status-pill st-${r.status === 'confirmed' || r.status === 'arrived' ? 'delivered' : r.status === 'pending' ? 'preparing' : 'cancelled'}">${resLabel[r.status] || esc(r.status)}</span></div>
+        <div class="small muted">${fmtDate(r.reserved_at)} · ${esc(ar() ? r.branch_name_ar : (r.branch_name_en || r.branch_name_ar))} · ${r.guests} ${ar() ? 'أفراد' : 'guests'}</div>
+        ${r.notes ? `<div class="small">${esc(r.notes)}</div>` : ''}
+        <button class="btn ghost sm mt" data-copy-code="${esc(r.code)}">📋 ${ar() ? 'نسخ رقم الحجز' : 'Copy code'}</button></div>`).join('')}</div>`
+        : `<div class="empty"><div class="ic">🪑</div><h3>${ar() ? 'لا حجوزات بعد' : 'No bookings yet'}</h3></div>`}
+      <div class="spread mb mt"><h3 style="margin:0">🎉 ${t('catering')}</h3>
+        ${Number(state.settings.catering_enabled ?? 1) ? `<a class="btn sm" href="#/catering">${ar() ? 'طلب جديد' : 'New request'}</a>` : ''}</div>
+      ${d.catering.length ? `<div class="grid grid-2">${d.catering.map(c => `<div class="card">
+        <div class="spread"><b>${esc(c.code)}</b><span class="status-pill st-${c.status === 'confirmed' ? 'delivered' : c.status === 'cancelled' ? 'cancelled' : 'preparing'}">${catLabel[c.status] || esc(c.status)}</span></div>
+        <div class="small muted">${fmtDate(c.event_date)} · ${c.guests} ${ar() ? 'أفراد' : 'guests'}${c.budget ? ' · ' + money(c.budget) : ''}</div>
+        <div class="small">${esc(c.details)}</div>
+        <button class="btn ghost sm mt" data-copy-code="${esc(c.code)}">📋 ${ar() ? 'نسخ الرقم' : 'Copy code'}</button></div>`).join('')}</div>`
+        : `<div class="empty"><div class="ic">🎉</div><h3>${ar() ? 'لا طلبات مناسبات بعد' : 'No catering requests yet'}</h3></div>`}`;
+    $$('[data-copy-code]', body).forEach(b => b.onclick = () => copyText(b.dataset.copyCode, b.dataset.copyCode));
+  } else if (tab === 'referral') {
+    const d = await api('/api/account/referral');
+    const link = location.origin + location.pathname + '#/register?ref=' + encodeURIComponent(d.referral_code);
+    body.innerHTML = `<div class="card" style="max-width:640px">
+      <h3>🎁 ${t('referral')}</h3>
+      <p class="muted small">${d.referral_points > 0
+        ? (ar() ? `ابعت كودك لصاحبك، ولما يسجل بيه ويوصله أول طلب، كل واحد فيكم يكسب ${d.referral_points} نقطة.`
+                : `Share your code. When a friend registers with it and their first order is delivered, you both earn ${d.referral_points} points.`)
+        : (ar() ? 'مكافأة الإحالة موقوفة حاليًا من الإدارة، وكودك جاهز لو اتفعّلت.' : 'Referral rewards are currently off; your code is ready if they return.')}</p>
+      <div class="spread referral-code"><b>${esc(d.referral_code)}</b>
+        <span class="flex"><button class="btn ghost sm" id="ref-copy-code">📋 ${ar() ? 'نسخ الكود' : 'Copy code'}</button>
+        <button class="btn sm" id="ref-share">↗ ${ar() ? 'مشاركة الرابط' : 'Share link'}</button></span></div>
+      <div class="grid grid-3 mt">
+        <div class="card stat"><div class="stat-text"><span class="muted">${ar() ? 'دعوتهم' : 'Invited'}</span><b>${d.invited}</b></div></div>
+        <div class="card stat"><div class="stat-text"><span class="muted">${ar() ? 'أكملوا أول طلب' : 'Completed'}</span><b>${d.completed}</b></div></div>
+        <div class="card stat"><div class="stat-text"><span class="muted">${t('points')}</span><b>${d.points}</b></div></div>
+      </div>
+      ${d.transactions.length ? `<h4 class="mt">${ar() ? 'سجل نقاط الإحالة' : 'Referral points history'}</h4>
+        ${d.transactions.map(x => `<div class="spread small" style="padding:.35rem 0;border-bottom:1px dashed var(--border)">
+          <span>${esc(x.reason)}</span><b>+${x.points}</b></div>`).join('')}` : ''}
+    </div>`;
+    $('#ref-copy-code', body).onclick = () => copyText(d.referral_code, d.referral_code);
+    $('#ref-share', body).onclick = async () => {
+      if (navigator.share) { try { await navigator.share({ title: S('restaurant_name'), text: ar() ? 'سجل بكودي ' + d.referral_code : 'Use my code ' + d.referral_code, url: link }); return; } catch {} }
+      copyText(link, link);
+    };
   } else if (tab === 'favorites') {
     const { products } = await api('/api/account/favorites');
     body.innerHTML = products.length ? `<div class="grid grid-3">${products.map(productCard).join('')}</div>`
@@ -1699,6 +1804,125 @@ async function viewAccount(app, params) {
       : `<div class="empty"><div class="ic">🔔</div><h3>${t('no_notifications')}</h3></div>`}`;
     $('#mark-read').onclick = async () => { await api('/api/account/notifications/read', { method: 'POST', body: {} }); router(); };
   }
+}
+
+/* ===== حجز طاولة ومناسبات ===== */
+function bookingSuccess(kind, code, message) {
+  return `<div class="container section" style="max-width:620px"><div class="card center">
+    <div style="font-size:2.6rem">${kind === 'reservation' ? '🪑' : '🎉'}</div>
+    <h2>${kind === 'reservation' ? t('reservations') : t('catering')}</h2>
+    <p>${esc(message)}</p>
+    <div class="referral-code spread"><b>${esc(code)}</b>
+      <button class="btn ghost sm" id="bk-copy">📋 ${ar() ? 'نسخ الرقم' : 'Copy'}</button></div>
+    <p class="small muted">${ar() ? 'احتفظ بالرقم ورقم هاتفك لمتابعة الحالة.' : 'Keep this code and your phone number to follow up.'}</p>
+    <div class="flex" style="justify-content:center">
+      ${state.user ? `<a class="btn sm" href="#/account?tab=bookings">${t('bookings')}</a>` : ''}
+      <a class="btn ghost sm" href="#/menu">${t('menu')}</a></div></div></div>`;
+}
+function viewReserve(app) {
+  if (!Number(state.settings.reservations_enabled ?? 1)) {
+    app.innerHTML = `<div class="container section center"><div class="empty"><div class="ic">🪑</div>
+      <h3>${ar() ? 'حجز الطاولات غير متاح حاليًا' : 'Table booking is currently unavailable'}</h3>
+      <a class="btn" href="#/menu">${t('menu')}</a></div></div>`; return;
+  }
+  const maxGuests = Math.max(1, Number(state.settings.reservation_max_guests || 12));
+  const minLocal = new Date(Date.now() + 30 * 60000);
+  const pad = n => String(n).padStart(2, '0');
+  const minVal = minLocal.getFullYear() + '-' + pad(minLocal.getMonth() + 1) + '-' + pad(minLocal.getDate()) +
+    'T' + pad(minLocal.getHours()) + ':' + pad(minLocal.getMinutes());
+  app.innerHTML = `<div class="container section" style="max-width:620px">
+    ${sectionHead('', t('reservations'))}
+    <p class="muted small">${ar()
+      ? `مواعيد العمل ${esc(state.settings.open_time || '11:00')} – ${esc(state.settings.close_time || '00:00')}. الحجز يبدأ «قيد المراجعة» وهنأكد لك من المطعم.`
+      : `Opening hours ${esc(state.settings.open_time || '11:00')} – ${esc(state.settings.close_time || '00:00')}. Bookings start under review and we confirm from the restaurant.`}</p>
+    <form class="card" id="reserve-form"><div class="form-grid">
+      <div class="field"><label>${t('name')} *</label><input class="input" name="customer_name" required value="${esc(state.user?.name || '')}"></div>
+      <div class="field"><label>${t('phone')} *</label><input class="input" name="phone" required value="${esc(state.user?.phone || '')}"></div>
+      <div class="field"><label>${t('branch')} *</label><select class="input" name="branch_id" required>
+        ${state.branches.map(b => `<option value="${b.id}">${esc(L(b, 'name'))}</option>`).join('')}</select></div>
+      <div class="field"><label>${ar() ? 'التاريخ والوقت' : 'Date & time'} *</label>
+        <input class="input" name="reserved_at" type="datetime-local" required min="${minVal}"></div>
+      <div class="field"><label>${ar() ? 'عدد الأفراد' : 'Guests'} *</label>
+        <input class="input" name="guests" type="number" min="1" max="${maxGuests}" value="2" required>
+        <small class="muted">${ar() ? 'لحد ' + maxGuests + ' أفراد من الموقع' : 'Up to ' + maxGuests + ' guests online'}</small></div>
+      <div class="field"><label>${t('notes')}</label><input class="input" name="notes" maxlength="600" placeholder="${ar() ? 'مكان هادي، كرسي أطفال…' : 'Quiet corner, high chair…'}"></div>
+    </div><button class="btn block mt">${ar() ? 'ابعت طلب الحجز' : 'Send booking request'}</button></form>
+    <form class="card mt" id="reserve-track"><h3>${ar() ? 'تابع حجزك' : 'Track your booking'}</h3><div class="form-grid">
+      <div class="field"><label>${ar() ? 'رقم الحجز' : 'Booking code'}</label><input class="input" name="code" required placeholder="T-…"></div>
+      <div class="field"><label>${t('phone')}</label><input class="input" name="phone" required></div>
+    </div><button class="btn ghost">${t('track_btn')}</button><div id="reserve-track-out" class="mt"></div></form>
+  </div>`;
+  $('#reserve-form', app).onsubmit = async e => {
+    e.preventDefault(); const btn = $('button', e.target); busy(btn);
+    const f = formData(e.target);
+    f.reserved_at = new Date(f.reserved_at).toISOString();
+    f.guests = Number(f.guests);
+    try {
+      const r = await api('/api/reservations', { method: 'POST', body: f });
+      app.innerHTML = bookingSuccess('reservation', r.reservation.code, r.message);
+      $('#bk-copy', app).onclick = () => copyText(r.reservation.code, r.reservation.code);
+    } catch (err) { toast(friendlyError(err), 'error'); busy(btn, false); }
+  };
+  $('#reserve-track', app).onsubmit = async e => {
+    e.preventDefault(); const f = formData(e.target);
+    try {
+      const r = await api('/api/reservations/track?code=' + encodeURIComponent(f.code.trim()) + '&phone=' + encodeURIComponent(f.phone.trim()));
+      $('#reserve-track-out', app).innerHTML = `<div class="spread"><b>${esc(r.reservation.code)}</b>
+        <span class="chip static">${esc(ar() ? r.reservation.status_ar : r.reservation.status)}</span></div>
+        <div class="small muted">${fmtDate(r.reservation.reserved_at)} · ${r.reservation.guests} ${ar() ? 'أفراد' : 'guests'}</div>`;
+    } catch (err) { toast(friendlyError(err), 'error'); }
+  };
+}
+function viewCatering(app) {
+  if (!Number(state.settings.catering_enabled ?? 1)) {
+    app.innerHTML = `<div class="container section center"><div class="empty"><div class="ic">🎉</div>
+      <h3>${ar() ? 'طلبات المناسبات غير متاحة حاليًا' : 'Catering requests are currently unavailable'}</h3>
+      <a class="btn" href="#/menu">${t('menu')}</a></div></div>`; return;
+  }
+  const tomorrow = new Date(Date.now() + 86400e3).toISOString().slice(0, 10);
+  app.innerHTML = `<div class="container section" style="max-width:620px">
+    ${sectionHead('', t('catering'))}
+    <p class="muted small">${ar() ? 'ابعت تفاصيل العزومة وهنراجعها ونتواصل معاك. السعر النهائي بعد الاتفاق على التفاصيل.'
+      : 'Send your event details and we will contact you. Final price is agreed after reviewing details.'}</p>
+    <form class="card" id="catering-form"><div class="form-grid">
+      <div class="field"><label>${t('name')} *</label><input class="input" name="customer_name" required value="${esc(state.user?.name || '')}"></div>
+      <div class="field"><label>${t('phone')} *</label><input class="input" name="phone" required value="${esc(state.user?.phone || '')}"></div>
+      <div class="field"><label>${ar() ? 'تاريخ المناسبة' : 'Event date'} *</label>
+        <input class="input" name="event_date" type="date" required min="${tomorrow}"></div>
+      <div class="field"><label>${ar() ? 'عدد الأفراد' : 'Guests'} *</label>
+        <input class="input" name="guests" type="number" min="1" max="5000" required></div>
+      <div class="field"><label>${ar() ? 'ميزانية تقريبية (اختياري)' : 'Approx. budget (optional)'}</label>
+        <input class="input" name="budget" type="number" min="0" step="any"></div>
+    </div>
+    <div class="field"><label>${ar() ? 'تفاصيل المناسبة' : 'Event details'} *</label>
+      <textarea class="input" name="details" required maxlength="2000" placeholder="${ar() ? 'نوع المناسبة، المكان، الأصناف اللي في بالك…' : 'Occasion, place, dishes you have in mind…'}"></textarea></div>
+    <button class="btn block">${ar() ? 'ابعت الطلب' : 'Send request'}</button></form>
+    <form class="card mt" id="catering-track"><h3>${ar() ? 'تابع طلبك' : 'Track your request'}</h3><div class="form-grid">
+      <div class="field"><label>${ar() ? 'رقم الطلب' : 'Request code'}</label><input class="input" name="code" required placeholder="C-…"></div>
+      <div class="field"><label>${t('phone')}</label><input class="input" name="phone" required></div>
+    </div><button class="btn ghost">${t('track_btn')}</button><div id="catering-track-out" class="mt"></div></form>
+  </div>`;
+  $('#catering-form', app).onsubmit = async e => {
+    e.preventDefault(); const btn = $('button', e.target); busy(btn);
+    const f = formData(e.target);
+    f.event_date = new Date(f.event_date + 'T12:00:00').toISOString();
+    f.guests = Number(f.guests);
+    if (f.budget === '') delete f.budget; else f.budget = Number(f.budget);
+    try {
+      const r = await api('/api/catering', { method: 'POST', body: f });
+      app.innerHTML = bookingSuccess('catering', r.catering.code, r.message);
+      $('#bk-copy', app).onclick = () => copyText(r.catering.code, r.catering.code);
+    } catch (err) { toast(friendlyError(err), 'error'); busy(btn, false); }
+  };
+  $('#catering-track', app).onsubmit = async e => {
+    e.preventDefault(); const f = formData(e.target);
+    try {
+      const r = await api('/api/catering/track?code=' + encodeURIComponent(f.code.trim()) + '&phone=' + encodeURIComponent(f.phone.trim()));
+      $('#catering-track-out', app).innerHTML = `<div class="spread"><b>${esc(r.catering.code)}</b>
+        <span class="chip static">${esc(ar() ? r.catering.status_ar : r.catering.status)}</span></div>
+        <div class="small muted">${fmtDate(r.catering.event_date)} · ${r.catering.guests} ${ar() ? 'أفراد' : 'guests'}</div>`;
+    } catch (err) { toast(friendlyError(err), 'error'); }
+  };
 }
 
 /* ===== Setup & static pages ===== */
@@ -1766,8 +1990,10 @@ async function router() {
     if (seg[0] === 'cart') return viewCart(app);
     if (seg[0] === 'checkout') return await viewCheckout(app);
     if (seg[0] === 'track') return await viewTrack(app, params);
+    if (seg[0] === 'reserve') return viewReserve(app);
+    if (seg[0] === 'catering') return viewCatering(app);
     if (seg[0] === 'login') return viewLogin(app);
-    if (seg[0] === 'register') return viewRegister(app);
+    if (seg[0] === 'register') return viewRegister(app, params);
     if (seg[0] === 'forgot') return viewForgot(app);
     if (seg[0] === 'reset') return viewReset(app, params);
     if (seg[0] === 'verify') return await viewVerify(app, params);
@@ -1852,9 +2078,15 @@ function playOrderBeep() {
     });
   } catch {}
 }
-function setAdminBadge(count) {
+function setAdminBadge(count, counts = null) {
   state.adminLive.newCount = count;
-  $$('.admin-new-badge').forEach(b => { b.textContent = count; b.style.display = count ? 'grid' : 'none'; });
+  if (counts) state.adminLive.counts = counts;
+  const all = state.adminLive.counts || { orders: count };
+  $$('[data-admin-badge]').forEach(b => {
+    const n = all[b.dataset.adminBadge] || 0;
+    b.textContent = n; b.style.display = n ? 'grid' : 'none';
+  });
+  $$('.admin-new-badge:not([data-admin-badge])').forEach(b => { b.textContent = count; b.style.display = count ? 'grid' : 'none'; });
   const base = S('restaurant_name') || document.title.replace(/^\(\d+\)\s*/, '');
   document.title = count ? `(${count}) ${base}` : base;
 }
@@ -1866,7 +2098,8 @@ async function pollAdminLive() {
     const latestId = d.latest_order?.id || null;
     const isNewArrival = state.adminLive.started && latestId && latestId !== state.adminLive.latestId;
     state.adminLive.latestId = latestId;
-    setAdminBadge(d.new_orders || 0);
+    setAdminBadge(d.new_orders || 0, { orders: d.new_orders || 0, reservations: d.pending_reservations || 0,
+      catering: d.new_catering || 0, payments: d.pending_payments || 0, reviews: d.pending_reviews || 0 });
     if (isNewArrival) {
       playOrderBeep();
       toast(`🆕 ${state.lang === 'ar' ? 'طلب جديد' : 'New order'} ${d.latest_order.code} — ${money(d.latest_order.total)}`,
@@ -1887,6 +2120,8 @@ function startAdminLive() {
 const ADMIN_SECTIONS = [
   ['dashboard', '📊', 'dashboard', 'dashboard.view'],
   ['orders', '📦', 'orders', null],
+  ['reservations', '🪑', 'reservations', 'reservations.view'],
+  ['catering', '🎉', 'catering', 'catering.view'],
   ['kitchen', '👨‍🍳', 'kitchen', null],
   ['products', '🍽️', 'products', 'products.view'],
   ['categories', '🗂️', 'categories', 'products.view'],
@@ -1915,7 +2150,7 @@ async function viewAdmin(app, section, params) {
     : key === 'kitchen' ? (can('kitchen.view') || can('orders.view')) : can(perm));
   if (!visible.some(([k]) => k === section)) section = visible[0]?.[0] || 'orders';
   const GROUPS = [
-    [state.lang === 'ar' ? 'نظرة عامة' : 'Overview', ['dashboard', 'orders', 'kitchen']],
+    [state.lang === 'ar' ? 'نظرة عامة' : 'Overview', ['dashboard', 'orders', 'reservations', 'catering', 'kitchen']],
     [state.lang === 'ar' ? 'المنيو والعروض' : 'Menu & offers', ['products', 'categories', 'coupons']],
     [state.lang === 'ar' ? 'الناس' : 'People', ['customers', 'staff', 'roles']],
     [state.lang === 'ar' ? 'التشغيل' : 'Operations', ['branches', 'payments', 'reviews']],
@@ -1924,10 +2159,11 @@ async function viewAdmin(app, section, params) {
   const byKey = Object.fromEntries(visible.map(v => [v[0], v]));
   const SHORT = {
     dashboard: ['نظرة عامة', 'Overview'], kitchen: ['المطبخ', 'Kitchen'],
+    reservations: ['الحجوزات', 'Bookings'], catering: ['المناسبات', 'Catering'],
     coupons: ['الكوبونات', 'Coupons'], roles: ['الصلاحيات', 'Roles'], audit: ['السجل', 'Audit'],
   };
   const navLabel = ([key, , label]) => SHORT[key] ? SHORT[key][state.lang === 'ar' ? 0 : 1] : t(label);
-  const navItem = item => `<a href="#/admin/${item[0]}" class="${section === item[0] ? 'active' : ''}"><span class="nav-ic">${item[1]}</span><span>${navLabel(item)}</span>${item[0] === 'orders' ? '<span class="badge-dot admin-new-badge" style="display:none">0</span>' : ''}</a>`;
+  const navItem = item => `<a href="#/admin/${item[0]}" class="${section === item[0] ? 'active' : ''}"><span class="nav-ic">${item[1]}</span><span>${navLabel(item)}</span>${['orders', 'reservations', 'catering', 'payments', 'reviews'].includes(item[0]) ? `<span class="badge-dot admin-new-badge" data-admin-badge="${item[0]}" style="display:none">0</span>` : ''}</a>`;
   const current = byKey[section];
   app.innerHTML = `<div class="admin-shell">
     <header class="admin-topbar"><div class="admin-topbar-in">
@@ -1937,7 +2173,7 @@ async function viewAdmin(app, section, params) {
         <small>${esc(S('restaurant_name'))} · ${esc(state.user.name)}</small></div>
       <div class="admin-search">
         <input class="input" id="admin-global-q" type="search" autocomplete="off"
-          placeholder="${state.lang === 'ar' ? 'بحث: طلب، منتج، عميل…' : 'Search orders, products, customers…'}"
+          placeholder="${state.lang === 'ar' ? 'بحث: طلب، حجز، مناسبة، منتج، عميل…' : 'Search orders, bookings, events, products…'}"
           aria-label="${state.lang === 'ar' ? 'بحث عام في الإدارة' : 'Global admin search'}">
         <div class="admin-search-results" id="admin-global-results" hidden></div>
       </div>
@@ -1977,7 +2213,8 @@ async function viewAdmin(app, section, params) {
   const activeNav = $('.sidebar a.active', app);
   if (activeNav) activeNav.scrollIntoView({ block: 'nearest', inline: 'center' });
   const body = $('#admin-body');
-  const views = { dashboard: adminDashboard, orders: adminOrders, kitchen: adminKitchen, products: adminProducts, categories: adminCategories,
+  const views = { dashboard: adminDashboard, orders: adminOrders, reservations: adminReservations, catering: adminCatering,
+    kitchen: adminKitchen, products: adminProducts, categories: adminCategories,
     coupons: adminCoupons, customers: adminCustomers, staff: adminStaff, roles: adminRoles, branches: adminBranches,
     payments: adminPayments, reviews: adminReviews, reports: adminReports, notifications: adminNotifications,
     settings: adminSettings, audit: adminAudit };
@@ -1990,6 +2227,117 @@ async function viewAdmin(app, section, params) {
   observeReveals(body);
 }
 
+async function adminReservations(body, params = {}) {
+  let status = params.status || '', q = params.q || '';
+  const labels = { pending: ar() ? 'قيد المراجعة' : 'Under review', confirmed: ar() ? 'مؤكد' : 'Confirmed',
+    rejected: ar() ? 'مرفوض' : 'Rejected', cancelled: ar() ? 'ملغي' : 'Cancelled', arrived: ar() ? 'حضر' : 'Arrived' };
+  body.innerHTML = adminHead('' + t('reservations')) + `
+    <div class="tabs">${[['', t('all')], ['pending', labels.pending], ['confirmed', labels.confirmed],
+      ['arrived', labels.arrived], ['rejected', labels.rejected], ['cancelled', labels.cancelled]]
+      .map(([k, label]) => `<button class="chip ${k === status ? 'active' : ''}" data-res-status="${k}">${label}</button>`).join('')}</div>
+    <div class="toolbar"><input class="input grow" id="res-q" value="${esc(q)}"
+      placeholder="🔎 ${ar() ? 'رقم الحجز أو الاسم أو الهاتف' : 'Code, name or phone'}"></div>
+    <div id="res-list"><div class="spinner"></div></div>`;
+  const load = async () => {
+    const { reservations } = await api('/api/admin/reservations?status=' + encodeURIComponent(status) + '&q=' + encodeURIComponent(q));
+    $('#res-list', body).innerHTML = reservations.length ? `<div class="grid grid-2">${reservations.map(r => `
+      <div class="card"><div class="spread"><b>${esc(r.code)}</b>
+        <span class="status-pill st-${r.status === 'confirmed' || r.status === 'arrived' ? 'delivered' : r.status === 'pending' ? 'preparing' : 'cancelled'}">${labels[r.status] || esc(r.status)}</span></div>
+        <div class="small"><b>${esc(r.customer_name)}</b> · ${esc(r.phone)}</div>
+        <div class="small muted">🕐 ${fmtDate(r.reserved_at)} · 🏪 ${esc(ar() ? r.branch_name_ar : (r.branch_name_en || r.branch_name_ar))} · 👥 ${r.guests}</div>
+        ${r.notes ? `<div class="small">📝 ${esc(r.notes)}</div>` : ''}
+        ${can('reservations.manage') && !['arrived', 'cancelled', 'rejected'].includes(r.status) ? `
+        <div class="field mt"><label>${ar() ? 'ملاحظة داخلية' : 'Internal note'}</label>
+          <input class="input" data-res-note="${r.id}" value="${esc(r.internal_notes || '')}"></div>` : r.internal_notes ? `<div class="small muted">${esc(r.internal_notes)}</div>` : ''}
+        <div class="flex mt">
+          <button class="btn ghost sm" data-copy-code="${esc(r.code)}">📋 ${ar() ? 'نسخ' : 'Copy'}</button>
+          <a class="btn ghost sm" href="tel:${esc(r.phone)}">📞</a>
+          <a class="btn ghost sm" target="_blank" rel="noopener" href="https://wa.me/${String(r.phone).replace(/[^\d]/g, '')}">💬 WhatsApp</a>
+          ${can('reservations.manage') && r.status === 'pending' ? `<button class="btn sm" data-res-act="${r.id}|confirmed">✓ ${labels.confirmed}</button>
+            <button class="btn ghost sm" data-res-act="${r.id}|rejected">${labels.rejected}</button>` : ''}
+          ${can('reservations.manage') && r.status === 'confirmed' ? `<button class="btn sm" data-res-act="${r.id}|arrived">✓ ${labels.arrived}</button>
+            <button class="btn ghost sm" data-res-act="${r.id}|cancelled">${labels.cancelled}</button>` : ''}
+          ${can('reservations.manage') && !['arrived', 'cancelled', 'rejected'].includes(r.status) ? `<button class="btn ghost sm" data-res-save="${r.id}">${t('save')}</button>` : ''}
+        </div></div>`).join('')}</div>`
+      : `<div class="empty"><div class="ic">🪑</div><h3>${t('no_results')}</h3></div>`;
+    $$('[data-copy-code]', body).forEach(b => b.onclick = () => copyText(b.dataset.copyCode, b.dataset.copyCode));
+    const patch = async (id, payload) => {
+      try { await api('/api/admin/reservations/' + id, { method: 'PATCH', body: payload });
+        toast(t('saved') + ' ✓', 'success'); pollAdminLive(); load(); }
+      catch (e) { toast(friendlyError(e), 'error'); }
+    };
+    $$('[data-res-act]', body).forEach(b => b.onclick = () => {
+      const [id, st] = b.dataset.resAct.split('|');
+      patch(id, { status: st, internal_notes: $(`[data-res-note="${id}"]`, body)?.value || '' });
+    });
+    $$('[data-res-save]', body).forEach(b => b.onclick = () =>
+      patch(b.dataset.resSave, { internal_notes: $(`[data-res-note="${b.dataset.resSave}"]`, body)?.value || '' }));
+  };
+  $$('[data-res-status]', body).forEach(b => b.onclick = () => {
+    status = b.dataset.resStatus;
+    $$('[data-res-status]', body).forEach(x => x.classList.toggle('active', x === b));
+    load();
+  });
+  let timer;
+  $('#res-q', body).oninput = e => { q = e.target.value; clearTimeout(timer); timer = setTimeout(load, 300); };
+  state.adminReload = load;
+  load();
+}
+async function adminCatering(body, params = {}) {
+  let status = params.status || '', q = params.q || '';
+  const labels = { new: ar() ? 'جديد' : 'New', contacted: ar() ? 'تم التواصل' : 'Contacted',
+    confirmed: ar() ? 'مؤكد' : 'Confirmed', cancelled: ar() ? 'ملغي' : 'Cancelled' };
+  body.innerHTML = adminHead('' + t('catering')) + `
+    <div class="tabs">${[['', t('all')], ['new', labels.new], ['contacted', labels.contacted],
+      ['confirmed', labels.confirmed], ['cancelled', labels.cancelled]]
+      .map(([k, label]) => `<button class="chip ${k === status ? 'active' : ''}" data-cat-status="${k}">${label}</button>`).join('')}</div>
+    <div class="toolbar"><input class="input grow" id="cat-q" value="${esc(q)}"
+      placeholder="🔎 ${ar() ? 'رقم الطلب أو الاسم أو الهاتف' : 'Code, name or phone'}"></div>
+    <div id="cat-list"><div class="spinner"></div></div>`;
+  const load = async () => {
+    const { catering } = await api('/api/admin/catering?status=' + encodeURIComponent(status) + '&q=' + encodeURIComponent(q));
+    $('#cat-list', body).innerHTML = catering.length ? `<div class="grid grid-2">${catering.map(c => `
+      <div class="card"><div class="spread"><b>${esc(c.code)}</b>
+        <span class="status-pill st-${c.status === 'confirmed' ? 'delivered' : c.status === 'cancelled' ? 'cancelled' : 'preparing'}">${labels[c.status] || esc(c.status)}</span></div>
+        <div class="small"><b>${esc(c.customer_name)}</b> · ${esc(c.phone)}</div>
+        <div class="small muted">🗓️ ${fmtDate(c.event_date)} · 👥 ${c.guests}${c.budget ? ' · ' + (ar() ? 'ميزانية تقريبية ' : 'budget ') + money(c.budget) : ''}</div>
+        <div class="small">${esc(c.details)}</div>
+        ${can('catering.manage') ? `<div class="field mt"><label>${ar() ? 'ملاحظة داخلية' : 'Internal note'}</label>
+          <input class="input" data-cat-note="${c.id}" value="${esc(c.internal_notes || '')}"></div>`
+          : c.internal_notes ? `<div class="small muted">${esc(c.internal_notes)}</div>` : ''}
+        <div class="flex mt">
+          <button class="btn ghost sm" data-copy-code="${esc(c.code)}">📋 ${ar() ? 'نسخ' : 'Copy'}</button>
+          <a class="btn ghost sm" href="tel:${esc(c.phone)}">📞 ${ar() ? 'اتصال' : 'Call'}</a>
+          <a class="btn ghost sm" target="_blank" rel="noopener" href="https://wa.me/${String(c.phone).replace(/[^\d]/g, '')}">💬 WhatsApp</a>
+          ${can('catering.manage') && c.status === 'new' ? `<button class="btn sm" data-cat-act="${c.id}|contacted">${labels.contacted}</button>` : ''}
+          ${can('catering.manage') && ['new', 'contacted'].includes(c.status) ? `<button class="btn sm" data-cat-act="${c.id}|confirmed">✓ ${labels.confirmed}</button>
+            <button class="btn ghost sm" data-cat-act="${c.id}|cancelled">${labels.cancelled}</button>` : ''}
+          ${can('catering.manage') ? `<button class="btn ghost sm" data-cat-save="${c.id}">${t('save')}</button>` : ''}
+        </div></div>`).join('')}</div>`
+      : `<div class="empty"><div class="ic">🎉</div><h3>${t('no_results')}</h3></div>`;
+    $$('[data-copy-code]', body).forEach(b => b.onclick = () => copyText(b.dataset.copyCode, b.dataset.copyCode));
+    const patch = async (id, payload) => {
+      try { await api('/api/admin/catering/' + id, { method: 'PATCH', body: payload });
+        toast(t('saved') + ' ✓', 'success'); pollAdminLive(); load(); }
+      catch (e) { toast(friendlyError(e), 'error'); }
+    };
+    $$('[data-cat-act]', body).forEach(b => b.onclick = () => {
+      const [id, st] = b.dataset.catAct.split('|');
+      patch(id, { status: st, internal_notes: $(`[data-cat-note="${id}"]`, body)?.value || '' });
+    });
+    $$('[data-cat-save]', body).forEach(b => b.onclick = () =>
+      patch(b.dataset.catSave, { internal_notes: $(`[data-cat-note="${b.dataset.catSave}"]`, body)?.value || '' }));
+  };
+  $$('[data-cat-status]', body).forEach(b => b.onclick = () => {
+    status = b.dataset.catStatus;
+    $$('[data-cat-status]', body).forEach(x => x.classList.toggle('active', x === b));
+    load();
+  });
+  let timer;
+  $('#cat-q', body).oninput = e => { q = e.target.value; clearTimeout(timer); timer = setTimeout(load, 300); };
+  state.adminReload = load;
+  load();
+}
 async function adminKitchen(body) {
   body.innerHTML = adminHead('' + t('kitchen'),
     `<button class="btn ghost sm" id="kitchen-refresh">↻ ${ar() ? 'تحديث' : 'Refresh'}</button>
@@ -2142,6 +2490,10 @@ function bindAdminTools(app) {
             `<a href="#/admin/orders?q=${encodeURIComponent(o.code)}"><b>${esc(o.code)}</b><small>${esc(o.customer_name)} · ${money(o.total)}</small>${statusPill(o.status)}</a>`)) +
           group('🍽️ ' + t('products'), d.products.map(pr =>
             `<a href="#/admin/products?q=${encodeURIComponent(state.lang === 'ar' ? pr.name_ar : (pr.name_en || pr.name_ar))}"><b>${esc(state.lang === 'ar' ? pr.name_ar : (pr.name_en || pr.name_ar))}</b><small>${money(pr.price)}</small></a>`)) +
+          group('🪑 ' + t('reservations'), (d.reservations || []).map(r =>
+            `<a href="#/admin/reservations?q=${encodeURIComponent(r.code)}"><b>${esc(r.code)}</b><small>${esc(r.customer_name)} · ${r.guests} ${ar() ? 'أفراد' : 'guests'} · ${fmtDate(r.reserved_at)}</small></a>`)) +
+          group('🎉 ' + t('catering'), (d.catering || []).map(c =>
+            `<a href="#/admin/catering?q=${encodeURIComponent(c.code)}"><b>${esc(c.code)}</b><small>${esc(c.customer_name)} · ${c.guests} ${ar() ? 'أفراد' : 'guests'} · ${fmtDate(c.event_date)}</small></a>`)) +
           group('👥 ' + t('customers'), d.customers.map(c =>
             `<a href="#/admin/customers?q=${encodeURIComponent(c.phone || c.name)}"><b>${esc(c.name)}</b><small>${esc(c.phone || c.email || '')}</small></a>`)) ||
           `<div class="asr-empty">${t('no_results')}</div>`;
@@ -2185,7 +2537,10 @@ async function adminDashboard(body) {
     </div>
     ${(() => { const a = d.attention || {};
       const items = [
+        a.late_orders ? ['#/admin/orders?filter=late', a.late_orders, arL ? 'طلب متأخر عن وقته' : 'late orders'] : null,
         a.new_orders ? ['#/admin/orders?status=new', a.new_orders, arL ? 'طلب جديد مستني التأكيد' : 'new orders awaiting confirmation'] : null,
+        a.pending_reservations ? ['#/admin/reservations?status=pending', a.pending_reservations, arL ? 'حجز طاولة قيد المراجعة' : 'table bookings to review'] : null,
+        a.new_catering ? ['#/admin/catering?status=new', a.new_catering, arL ? 'طلب مناسبة جديد' : 'new catering requests'] : null,
         a.pending_payments ? ['#/admin/payments', a.pending_payments, arL ? 'إثبات دفع بانتظار المراجعة' : 'payment proofs to review'] : null,
         a.pending_reviews ? ['#/admin/reviews', a.pending_reviews, arL ? 'تقييم بانتظار المراجعة' : 'reviews to moderate'] : null,
         a.low_stock ? ['#/admin/products?stock=low', a.low_stock, arL ? 'صنف مخزونه منخفض' : 'items low on stock'] : null,
@@ -2197,6 +2552,27 @@ async function adminDashboard(body) {
         ${d.low_stock.length ? `<div class="small muted mt">${d.low_stock.slice(0, 5).map(p => esc(arL ? p.name_ar : (p.name_en || p.name_ar)) + ' (' + p.stock + ')').join(' · ')}</div>` : ''}
       </div>` : `<div class="card mt attention-card ok"><span>✓ ${arL ? 'كله تمام، مفيش حاجة مستنية' : 'All clear, nothing waiting'}</span></div>`;
     })()}
+    <div class="grid grid-2 mt">
+      <div class="card"><div class="spread"><h3>🔥 ${arL ? 'الأكثر مبيعًا اليوم' : 'Top today'}</h3>
+        <a class="btn ghost sm" href="#/admin/reports">${t('reports')}</a></div>
+        ${(d.top_today || []).length ? d.top_today.map(x => `<div class="spread small" style="padding:.3rem 0;border-bottom:1px dashed var(--border)">
+          <span>${esc(arL ? x.name_ar : (x.name_en || x.name_ar))}</span><b>${x.qty} · ${money(x.revenue)}</b></div>`).join('')
+          : `<p class="muted small">${arL ? 'لسه مفيش مبيعات النهاردة' : 'No sales yet today'}</p>`}
+        ${(d.top_week || []).length ? `<h4 class="mt">${arL ? 'الأسبوع ده' : 'This week'}</h4>` +
+          d.top_week.map(x => `<div class="spread small" style="padding:.3rem 0;border-bottom:1px dashed var(--border)">
+          <span>${esc(arL ? x.name_ar : (x.name_en || x.name_ar))}</span><b>${x.qty} · ${money(x.revenue)}</b></div>`).join('') : ''}
+      </div>
+      <div class="card"><h3>🕐 ${arL ? 'أوقات الذروة (آخر 30 يوم)' : 'Peak hours (30 days)'}</h3>
+        ${(d.peak_hours || []).length ? d.peak_hours.map(x => `<div class="spread small" style="padding:.3rem 0;border-bottom:1px dashed var(--border)">
+          <span>${String(x.hour).padStart(2, '0')}:00</span><b>${x.orders} ${arL ? 'طلب' : 'orders'} · ${money(x.sales)}</b></div>`).join('')
+          : `<p class="muted small">${t('no_orders')}</p>`}
+        ${(d.top_branches || []).some(b => b.orders > 0) ? `<h4 class="mt">🏪 ${arL ? 'الفروع الأعلى طلبًا' : 'Busiest branches'}</h4>` +
+          d.top_branches.filter(b => b.orders > 0).map(b => `<div class="spread small" style="padding:.3rem 0;border-bottom:1px dashed var(--border)">
+          <span>${esc(arL ? b.name_ar : (b.name_en || b.name_ar))}</span><b>${b.orders} ${arL ? 'طلب' : 'orders'} · ${money(b.sales)}</b></div>`).join('') : ''}
+        <div class="small muted mt">${arL ? 'متوسط اليوم' : 'Avg today'}: ${money(d.today_avg || 0)} · ${arL ? 'أمس' : 'yesterday'}: ${money(d.yesterday_avg || 0)}
+          · ${arL ? 'إلغاءات اليوم' : 'cancelled today'}: ${d.today_cancelled || 0}</div>
+      </div>
+    </div>
     ${d.daily_goal ? `<div class="card mt goal-card">
       <div class="spread"><h3 style="margin:0">${arL ? 'هدف مبيعات النهاردة' : "Today's sales goal"}</h3>
       <b>${money(d.daily_goal.today)} / ${money(d.daily_goal.goal)} · ${d.daily_goal.percent}%</b></div>
@@ -2260,6 +2636,7 @@ async function adminDashboard(body) {
 }
 async function adminOrders(body, params = {}) {
   let status = params.status || '', q = params.q || '', from = '', to = '';
+  let quick = params.filter || localStorage.getItem('adminOrdersQuick') || '';
   let viewMode = localStorage.getItem('adminOrdersView') === 'kanban' ? 'kanban' : 'list';
   body.innerHTML = adminHead('' + t('orders'),
     can('reports.export') ? `<a class="btn ghost sm" href="/api/admin/export/orders">⬇️ CSV</a>` : '') + `
@@ -2272,16 +2649,27 @@ async function adminOrders(body, params = {}) {
         <button type="button" class="chip ${viewMode === 'list' ? 'active' : ''}" id="o-view-list">☰ ${state.lang === 'ar' ? 'قائمة' : 'List'}</button>
         <button type="button" class="chip ${viewMode === 'kanban' ? 'active' : ''}" id="o-view-kanban">▦ Kanban</button>
       </span>
+    </div>
+    <div class="tabs" role="group" aria-label="${ar() ? 'فلاتر سريعة' : 'Quick filters'}">
+      ${[['', t('all')], ['new', ar() ? 'جديد' : 'New'], ['late', ar() ? 'متأخر' : 'Late'],
+         ['today', ar() ? 'اليوم' : 'Today'], ['payment_pending', ar() ? 'دفع معلق' : 'Payment pending']]
+        .map(([k, label]) => `<button class="chip ${(k === 'new' ? status === 'new' && !quick : quick === k) ? 'active' : ''}" data-order-quick="${k}">${label}</button>`).join('')}
+      ${can('orders.manage') ? `<span class="flex" style="margin-inline-start:auto">
+        <button class="btn ghost sm" id="o-bulk-confirm" disabled>${ar() ? 'تأكيد المحدد' : 'Confirm selected'}</button>
+        <button class="btn ghost sm" id="o-bulk-labels" disabled>🖨️ ${ar() ? 'ملصقات المحدد' : 'Labels'}</button></span>` : ''}
     </div><div id="o-list"><div class="spinner"></div></div>`;
   let staffList = [];
   if (can('staff.view')) { try { staffList = (await api('/api/admin/staff')).staff; } catch {} }
   const load = async () => {
     const qs = new URLSearchParams({ status, q, from, to });
+    if (quick) qs.set('filter', quick);
     const { orders } = await api('/api/admin/orders?' + qs);
     if (viewMode === 'kanban') { renderKanban(orders); return; }
     $('#o-list').innerHTML = orders.length ? `<div class="card tbl-wrap"><table class="tbl">
       <tr><th>${t('order_code')}</th><th>${t('name')}</th><th>${t('branch')}</th><th>${t('status')}</th><th>${t('payment')}</th><th>${t('total')}</th><th>${state.lang === 'ar' ? 'الوقت' : 'Time'}</th><th></th></tr>
-      ${orders.map(o => `<tr><td><b>${esc(o.code)}</b><div class="small muted">${o.channel === 'whatsapp' ? '💬 WhatsApp' : '🌐 Web'}</div></td>
+      ${orders.map(o => `<tr><td>${can('orders.manage') ? `<label class="check"><input type="checkbox" data-order-check="${o.id}" aria-label="${esc(o.code)}"></label> ` : ''}<b>${esc(o.code)}</b>
+        <button class="link-btn" data-copy-code="${esc(o.code)}" aria-label="${ar() ? 'نسخ رقم الطلب' : 'Copy order code'}">📋</button>
+        <div class="small muted">${o.channel === 'whatsapp' ? '💬 WhatsApp' : '🌐 Web'}${o.is_late ? ` · <span class="late-tag">⏰ ${ar() ? 'متأخر ' + o.late_minutes + ' د' : 'late ' + o.late_minutes + 'm'}</span>` : ''}</div></td>
         <td>${esc(o.customer_name)}<div class="small muted">${esc(o.phone)}</div></td>
         <td>${esc(state.lang === 'ar' ? o.branch_name_ar : o.branch_name_en)}<div class="small muted">${o.fulfillment === 'delivery' ? '🛵' : '🏪'}</div></td>
         <td>${statusPill(o.status)}</td>
@@ -2295,6 +2683,41 @@ async function adminOrders(body, params = {}) {
       </table></div>` : `<div class="empty"><div class="ic">📦</div><h3>${t('no_orders')}</h3></div>`;
     $$('[data-order]', body).forEach(b => b.onclick = () => orderDetailModal(orders.find(o => o.id === b.dataset.order), staffList, load));
     $$('[data-copy-phone]', body).forEach(b => b.onclick = () => copyText(b.dataset.copyPhone, b.dataset.copyPhone));
+    $$('[data-copy-code]', body).forEach(b => b.onclick = () => copyText(b.dataset.copyCode, b.dataset.copyCode));
+    const syncBulk = () => {
+      const n = $$('[data-order-check]:checked', body).length;
+      const cBtn = $('#o-bulk-confirm', body), lBtn = $('#o-bulk-labels', body);
+      if (cBtn) { cBtn.disabled = !n; cBtn.textContent = (ar() ? 'تأكيد المحدد' : 'Confirm selected') + (n ? ' (' + n + ')' : ''); }
+      if (lBtn) lBtn.disabled = !n;
+    };
+    $$('[data-order-check]', body).forEach(c => c.onchange = syncBulk);
+    syncBulk();
+    const bulkConfirm = $('#o-bulk-confirm', body);
+    if (bulkConfirm) bulkConfirm.onclick = async () => {
+      const ids = $$('[data-order-check]:checked', body).map(c => c.dataset.orderCheck);
+      busy(bulkConfirm);
+      try {
+        const r = await api('/api/admin/orders/bulk', { method: 'POST', body: { ids, action: 'confirm' } });
+        toast((ar() ? 'اتأكد ' + r.updated + ' طلب' : r.updated + ' confirmed') +
+          (r.skipped.length ? (ar() ? '، واتخطى ' + r.skipped.length : ', skipped ' + r.skipped.length) : ''), 'success');
+        pollAdminLive(); load();
+      } catch (e) { toast(friendlyError(e), 'error'); busy(bulkConfirm, false); }
+    };
+    const bulkLabels = $('#o-bulk-labels', body);
+    if (bulkLabels) bulkLabels.onclick = () => {
+      const ids = $$('[data-order-check]:checked', body).map(c => c.dataset.orderCheck);
+      const picked = orders.filter(o => ids.includes(o.id));
+      if (!picked.length) return;
+      const box = openModal(`<div class="print-area">${picked.map(o => `<div class="kitchen-label" style="border-bottom:2px dashed var(--border);padding-bottom:1rem;margin-bottom:1rem">
+        <div class="spread"><b>${esc(o.code)}</b><span>${fmtDate(o.created_at)}</span></div>
+        <div>${esc(o.customer_name)} · ${esc(o.phone)}</div>
+        ${o.items.map(i => `<div><b>${i.qty} × ${esc(ar() ? i.name_ar : (i.name_en || i.name_ar))}</b>
+          ${i.removed ? `<div class="small"><b>${ar() ? 'بدون' : 'Without'}: ${esc(i.removed)}</b></div>` : ''}</div>`).join('')}
+        ${o.notes ? `<div class="small">📝 ${esc(o.notes)}</div>` : ''}</div>`).join('')}</div>
+        <div class="flex" style="justify-content:flex-end"><button class="btn ghost" data-close>${t('cancel')}</button>
+        <button class="btn" onclick="window.print()">🖨️ ${t('print')}</button></div>`, true);
+      $$('[data-close]', box).forEach(el => el.onclick = closeModal);
+    };
     $$('[data-quick-status]', body).forEach(b => b.onclick = async () => {
       busy(b);
       try {
@@ -2328,7 +2751,7 @@ async function adminOrders(body, params = {}) {
             return `<article class="kanban-card" draggable="${canMove && o.status !== 'delivered'}" data-kanban-card="${o.id}">
               <div class="spread"><b>${esc(o.code)}</b><b class="price" style="font-size:1rem">${money(o.total)}</b></div>
               <div class="small">${esc(o.customer_name)} · ${esc(o.phone || '')}</div>
-              <div class="small muted">${o.items.reduce((a, i) => a + i.qty, 0)} ${state.lang === 'ar' ? 'منتج' : 'items'} · ${o.fulfillment === 'delivery' ? t('delivery') : t('pickup')} · ${elapsedLabel(o.created_at)}</div>
+              <div class="small muted">${o.items.reduce((a, i) => a + i.qty, 0)} ${state.lang === 'ar' ? 'منتج' : 'items'} · ${o.fulfillment === 'delivery' ? t('delivery') : t('pickup')} · ${elapsedLabel(o.created_at)}${o.is_late ? ` · <span class="late-tag">⏰ ${ar() ? 'متأخر' : 'late'}</span>` : ''}</div>
               <div class="small muted">${esc(o.items.slice(0, 3).map(i => (state.lang === 'ar' ? i.name_ar : (i.name_en || i.name_ar)) + ' × ' + i.qty).join('، '))}${o.items.length > 3 ? '…' : ''}</div>
               <div class="kanban-actions">
                 ${canMove && prev ? `<button class="btn ghost sm" data-kanban-move="${o.id}|${prev}" aria-label="←">←</button>` : ''}
@@ -2379,6 +2802,15 @@ async function adminOrders(body, params = {}) {
   };
   $('#o-view-list').onclick = () => setView('list');
   $('#o-view-kanban').onclick = () => setView('kanban');
+  $$('[data-order-quick]', body).forEach(b => b.onclick = () => {
+    const k = b.dataset.orderQuick;
+    if (k === 'new') { status = 'new'; quick = ''; $('#o-status', body).value = 'new'; }
+    else { quick = k; if (k) { status = ''; $('#o-status', body).value = ''; } }
+    localStorage.setItem('adminOrdersQuick', quick);
+    $$('[data-order-quick]', body).forEach(x => x.classList.toggle('active',
+      x.dataset.orderQuick === 'new' ? status === 'new' && !quick : quick === x.dataset.orderQuick));
+    load();
+  });
   load();
 }
 function orderDetailModal(o, staffList, reload) {
@@ -2386,7 +2818,9 @@ function orderDetailModal(o, staffList, reload) {
   const statusOptions = canManage ? Object.keys(STATUS_LABEL.ar)
     : canKitchen ? ['preparing', 'ready'] : canDelivery ? ['out_for_delivery', 'delivered'] : [];
   const box = openModal(`
-    <div class="spread"><h3 style="margin:0">📦 ${esc(o.code)}</h3>${statusPill(o.status)}</div>
+    <div class="spread"><h3 style="margin:0">📦 ${esc(o.code)}
+      <button class="link-btn" id="od-copy-code">📋 ${ar() ? 'نسخ' : 'Copy'}</button>
+      ${o.is_late ? `<span class="late-tag">⏰ ${ar() ? 'متأخر ' + o.late_minutes + ' دقيقة' : 'late ' + o.late_minutes + ' min'}</span>` : ''}</h3>${statusPill(o.status)}</div>
     <p class="muted small">${fmtDate(o.created_at)} · ${esc(o.invoice_no)} · ${o.channel === 'whatsapp' ? '💬 WhatsApp' : '🌐 Web'}
     ${o.scheduled_at ? ' · 🕐 ' + esc(o.scheduled_at.replace('T', ' ')) : ''}</p>
     <div class="grid grid-2">
@@ -2430,6 +2864,8 @@ function orderDetailModal(o, staffList, reload) {
       <span class="small muted">— ${fmtDate(h.created_at)}${h.note ? ' · ' + esc(h.note) : ''}</span></div>`).join('')}</div>
   `, true);
   $$('[data-close]', box).forEach(el => el.onclick = closeModal);
+  const copyCodeBtn = $('#od-copy-code', box);
+  if (copyCodeBtn) copyCodeBtn.onclick = () => copyText(o.code, o.code);
   const copyBtn = $('#od-copy-phone', box);
   if (copyBtn) copyBtn.onclick = () => copyText(o.phone, o.phone);
   $('#od-invoice', box).onclick = () => showInvoice(o);
@@ -2558,19 +2994,36 @@ async function adminProducts(body, params = {}) {
   const cats = state.categories;
   const threshold = Number(state.settings.low_stock_threshold ?? 5);
   let stockFilter = params.stock || '';
+  let qualityFilter = params.quality || '';
   await crudSection(body, {
     icon: '🍽️', title: t('products'), endpoint: '/api/admin/products', canEdit: can('products.manage'), wide: true, initialQ: params.q || '',
     toolbarExtra: `<span class="view-toggle" role="group" aria-label="${ar() ? 'فلتر المخزون' : 'Stock filter'}">
       <button type="button" class="chip ${!stockFilter ? 'active' : ''}" data-stock-filter="">${t('all')}</button>
       <button type="button" class="chip ${stockFilter === 'low' ? 'active' : ''}" data-stock-filter="low">${ar() ? 'منخفض' : 'Low'}</button>
-      <button type="button" class="chip ${stockFilter === 'out' ? 'active' : ''}" data-stock-filter="out">${ar() ? 'نافد' : 'Out'}</button></span>`,
-    filterFn: i => !stockFilter || (stockFilter === 'low' ? (i.track_stock && i.stock > 0 && i.stock <= threshold)
-      : (i.track_stock && i.stock <= 0)),
-    bindToolbar: (root, rerender) => $$('[data-stock-filter]', root).forEach(b => b.onclick = () => {
-      stockFilter = b.dataset.stockFilter;
-      $$('[data-stock-filter]', root).forEach(x => x.classList.toggle('active', x === b));
-      rerender();
-    }),
+      <button type="button" class="chip ${stockFilter === 'out' ? 'active' : ''}" data-stock-filter="out">${ar() ? 'نافد' : 'Out'}</button></span>
+      <span class="view-toggle" role="group" aria-label="${ar() ? 'تنبيهات جودة المنيو' : 'Menu quality alerts'}">
+      <button type="button" class="chip ${qualityFilter === 'no_image' ? 'active' : ''}" data-quality-filter="no_image">${ar() ? 'بلا صورة' : 'No image'}</button>
+      <button type="button" class="chip ${qualityFilter === 'no_desc' ? 'active' : ''}" data-quality-filter="no_desc">${ar() ? 'بلا وصف' : 'No description'}</button>
+      <button type="button" class="chip ${qualityFilter === 'no_cost' ? 'active' : ''}" data-quality-filter="no_cost">${ar() ? 'بلا تكلفة' : 'No cost'}</button></span>
+      ${can('products.manage') ? `<span class="flex">
+        <button type="button" class="btn ghost sm" id="prod-bulk-show" disabled>${ar() ? 'إظهار المحدد' : 'Show selected'}</button>
+        <button type="button" class="btn ghost sm" id="prod-bulk-hide" disabled>${ar() ? 'إخفاء المحدد' : 'Hide selected'}</button></span>` : ''}`,
+    filterFn: i => (!stockFilter || (stockFilter === 'low' ? (i.track_stock && i.stock > 0 && i.stock <= threshold)
+      : (i.track_stock && i.stock <= 0))) &&
+      (!qualityFilter || (qualityFilter === 'no_image' ? !i.image
+        : qualityFilter === 'no_desc' ? !(i.desc_ar || i.desc_en) : !(Number(i.cost_price) > 0))),
+    bindToolbar: (root, rerender) => {
+      $$('[data-stock-filter]', root).forEach(b => b.onclick = () => {
+        stockFilter = b.dataset.stockFilter;
+        $$('[data-stock-filter]', root).forEach(x => x.classList.toggle('active', x === b));
+        rerender();
+      });
+      $$('[data-quality-filter]', root).forEach(b => b.onclick = () => {
+        qualityFilter = qualityFilter === b.dataset.qualityFilter ? '' : b.dataset.qualityFilter;
+        $$('[data-quality-filter]', root).forEach(x => x.classList.toggle('active', x.dataset.qualityFilter === qualityFilter));
+        rerender();
+      });
+    },
     afterRender: (root, items, load) => {
       const quick = async (id, patch) => {
         try { await api('/api/admin/products/' + id + '/quick', { method: 'PATCH', body: patch });
@@ -2578,6 +3031,24 @@ async function adminProducts(body, params = {}) {
         catch (e) { toast(friendlyError(e), 'error'); load(); }
       };
       $$('[data-quick-price]', root).forEach(inp => inp.onchange = () => quick(inp.dataset.quickPrice, { price: Number(inp.value) }));
+      $$('[data-quick-cost]', root).forEach(inp => inp.onchange = () => quick(inp.dataset.quickCost, { cost_price: Number(inp.value) }));
+      const syncBulk = () => {
+        const n = $$('[data-prod-check]:checked', root).length;
+        ['#prod-bulk-show', '#prod-bulk-hide'].forEach(sel => { const b = $(sel, root); if (b) b.disabled = !n; });
+      };
+      $$('[data-prod-check]', root).forEach(c => c.onchange = syncBulk);
+      syncBulk();
+      const bulk = async show => {
+        const ids = $$('[data-prod-check]:checked', root).map(c => c.dataset.prodCheck);
+        if (!ids.length) return;
+        try {
+          const r = await api('/api/admin/products/bulk', { method: 'POST', body: { ids, is_available: show ? 1 : 0 } });
+          toast((ar() ? 'اتحدث ' + r.updated + ' صنف' : r.updated + ' updated'), 'success'); load();
+        } catch (e) { toast(friendlyError(e), 'error'); }
+      };
+      const showBtn = $('#prod-bulk-show', root), hideBtn = $('#prod-bulk-hide', root);
+      if (showBtn) showBtn.onclick = () => bulk(true);
+      if (hideBtn) hideBtn.onclick = () => bulk(false);
       $$('[data-quick-stock]', root).forEach(inp => inp.onchange = () => quick(inp.dataset.quickStock, { stock: Number(inp.value) }));
       $$('[data-quick-avail]', root).forEach(b => b.onclick = () => {
         const item = items.find(i => i.id === b.dataset.quickAvail);
@@ -2606,9 +3077,11 @@ async function adminProducts(body, params = {}) {
       <label class="btn ghost sm" style="cursor:pointer">⬆️ ${state.lang === 'ar' ? 'استيراد JSON' : 'Import JSON'}
         <input type="file" id="prod-import" accept=".json" hidden></label>` : '',
     columns: [
+      ...(can('products.manage') ? [{ label: '', render: i => `<label class="check"><input type="checkbox" data-prod-check="${i.id}" aria-label="${esc(L(i, 'name'))}"></label>` }] : []),
       { label: '', render: i => imgTag(i.image, '', '') .replace('<img', '<img style="width:56px;height:44px;object-fit:cover;border-radius:10px"') },
       { label: state.lang === 'ar' ? 'المنتج' : 'Product', render: i => `<b>${esc(L(i, 'name'))}</b>
-        <div class="small muted">${esc(cats.find(c => c.id === i.category_id) ? L(cats.find(c => c.id === i.category_id), 'name') : '')}</div>` },
+        <div class="small muted">${esc(cats.find(c => c.id === i.category_id) ? L(cats.find(c => c.id === i.category_id), 'name') : '')}
+        ${!i.image ? ' · ⚠️ ' + (ar() ? 'بلا صورة' : 'no image') : ''}${!(i.desc_ar || i.desc_en) ? ' · ⚠️ ' + (ar() ? 'بلا وصف' : 'no description') : ''}</div>` },
       { label: state.lang === 'ar' ? 'السعر' : 'Price', render: i => can('products.manage')
           ? `<input class="input quick-input" type="number" min="0" step="0.01" value="${i.price}" data-quick-price="${i.id}" aria-label="${ar() ? 'تعديل السعر بسرعة' : 'Quick price edit'}">`
             + (i.compare_price > i.price ? `<del class="muted small"> ${money(i.compare_price)}</del>` : '')
@@ -2620,6 +3093,9 @@ async function adminProducts(body, params = {}) {
           : can('products.manage')
             ? `<input class="input quick-input ${i.stock <= 0 ? 'stock-out' : i.stock <= threshold ? 'stock-low' : ''}" type="number" min="0" step="1" value="${i.stock}" data-quick-stock="${i.id}" aria-label="${ar() ? 'تعديل المخزون بسرعة' : 'Quick stock edit'}">`
             : i.stock },
+      { label: ar() ? 'التكلفة' : 'Cost', render: i => can('products.manage')
+          ? `<input class="input quick-input" type="number" min="0" step="0.01" value="${i.cost_price || 0}" data-quick-cost="${i.id}" aria-label="${ar() ? 'تعديل التكلفة بسرعة' : 'Quick cost edit'}">`
+          : (i.cost_price ? money(i.cost_price) : '—') },
       { label: '⭐', render: i => i.rating ? i.rating + ' (' + i.rating_count + ')' : '—' },
     ],
     fields: [
@@ -2787,16 +3263,26 @@ async function adminBranches(body) {
 }
 
 async function adminCustomers(body, params = {}) {
+  let segment = params.segment || '';
+  const segments = [['', t('all')], ['new', ar() ? 'جدد (30 يوم)' : 'New (30d)'],
+    ['repeat', ar() ? 'متكررون' : 'Repeat'], ['dormant', ar() ? 'لم يطلبوا من فترة' : 'Dormant'],
+    ['top', ar() ? 'الأعلى إنفاقًا' : 'Top spenders']];
   body.innerHTML = adminHead('' + t('customers'),
-    can('reports.export') ? `<a class="btn ghost sm" href="/api/admin/export/customers">⬇️ CSV</a>` : '') + `
+    can('reports.export') ? `<a class="btn ghost sm" id="cu-export" href="/api/admin/export/customers">⬇️ CSV</a>` : '') + `
+    <div class="tabs">${segments.map(([k, label]) =>
+      `<button class="chip ${k === segment ? 'active' : ''}" data-cu-segment="${k}">${label}</button>`).join('')}</div>
     <div class="toolbar"><input class="input grow" id="cu-q" value="${esc(params.q || '')}" placeholder="🔎 ${t('search_admin')}" aria-label="${t('search_admin')}"></div>
     <div id="cu-list"><div class="spinner"></div></div>`;
   const load = async () => {
-    const { customers } = await api('/api/admin/customers?q=' + encodeURIComponent($('#cu-q').value));
+    const exp = $('#cu-export', body);
+    if (exp) exp.href = '/api/admin/export/customers' + (segment ? '?segment=' + segment : '');
+    const { customers } = await api('/api/admin/customers?q=' + encodeURIComponent($('#cu-q').value) +
+      (segment ? '&segment=' + segment : ''));
     $('#cu-list').innerHTML = customers.length ? `<div class="card tbl-wrap"><table class="tbl">
       <tr><th>${t('name')}</th><th>${t('phone')}</th><th>${t('orders')}</th><th>${state.lang === 'ar' ? 'إجمالي المشتريات' : 'Total spent'}</th><th>⭐</th><th>${t('status')}</th><th></th></tr>
       ${customers.map(u => `<tr><td><b>${esc(u.name)}</b><div class="small muted">${esc(u.email || '')}</div></td>
-        <td>${esc(u.phone || '')}</td><td>${u.orders_count}</td><td>${money(u.total_spent)}</td><td>${u.points}</td>
+        <td>${esc(u.phone || '')}${u.tags ? `<div class="small muted">🏷️ ${esc(u.tags)}</div>` : ''}</td><td>${u.orders_count}
+          ${u.last_order_at ? `<div class="small muted">${fmtDate(u.last_order_at)}</div>` : ''}</td><td>${money(u.total_spent)}</td><td>${u.points}</td>
         <td>${u.is_active ? '<span class="tag new">✓</span>' : '<span class="tag sale">⛔</span>'}</td>
         <td><button class="btn ghost sm" data-customer="${u.id}">${state.lang === 'ar' ? 'التفاصيل' : 'Details'}</button></td></tr>`).join('')}
       </table></div>` : `<div class="empty"><div class="ic">👥</div><h3>${t('no_results')}</h3></div>`;
@@ -2810,8 +3296,11 @@ async function adminCustomers(body, params = {}) {
         <h4>📦 ${t('my_orders')}</h4>
         ${u.orders.slice(0, 10).map(o => `<div class="spread small" style="padding:.3rem 0;border-bottom:1px dashed var(--border)">
           <span><b>${esc(o.code)}</b> ${statusPill(o.status)}</span><b>${money(o.total)}</b></div>`).join('') || '<p class="muted small">—</p>'}
-        ${can('customers.manage') ? `<div class="field mt"><label>${state.lang === 'ar' ? 'ملاحظات إدارية' : 'Admin notes'}</label>
+        ${u.tags ? `<p class="small">🏷️ ${esc(u.tags)}</p>` : ''}
+        ${can('customers.manage') ? `<div class="field mt"><label>${state.lang === 'ar' ? 'ملاحظات داخلية (لا يراها العميل)' : 'Internal notes (hidden from customer)'}</label>
           <textarea class="input" id="cu-notes">${esc(u.admin_notes || '')}</textarea></div>
+        <div class="field"><label>${ar() ? 'وسوم داخلية (افصل بفاصلة)' : 'Internal tags (comma separated)'}</label>
+          <input class="input" id="cu-tags" value="${esc(u.tags || '')}" placeholder="${ar() ? 'VIP، بيحب الحار…' : 'VIP, likes spicy…'}"></div>
         <div class="form-grid">
           <div class="field"><label>${state.lang === 'ar' ? 'تعديل النقاط (+/-)' : 'Adjust points (+/-)'}</label>
           <input class="input" type="number" id="cu-points" value="0"></div>
@@ -2826,13 +3315,19 @@ async function adminCustomers(body, params = {}) {
       if (saveBtn) saveBtn.onclick = async () => {
         try {
           await api('/api/admin/customers/' + u.id, { method: 'PATCH', body: {
-            admin_notes: $('#cu-notes', box).value, points_delta: Number($('#cu-points', box).value || 0),
+            admin_notes: $('#cu-notes', box).value, tags: $('#cu-tags', box)?.value || '',
+            points_delta: Number($('#cu-points', box).value || 0),
             is_active: $('#cu-active', box).checked } });
           closeModal(); toast(t('saved') + ' ✓', 'success'); load();
         } catch (e) { toast(friendlyError(e), 'error'); }
       };
     });
   };
+  $$('[data-cu-segment]', body).forEach(b => b.onclick = () => {
+    segment = b.dataset.cuSegment;
+    $$('[data-cu-segment]', body).forEach(x => x.classList.toggle('active', x === b));
+    load();
+  });
   let timer;
   $('#cu-q').oninput = () => { clearTimeout(timer); timer = setTimeout(load, 350); };
   load();
@@ -3054,8 +3549,36 @@ async function adminReports(body) {
         ${stat('❌', t('cancelled'), d.summary.cancelled)}
         ${stat('🎟️', t('discount'), money(d.summary.discounts))}
         ${stat('🛵', t('delivery_fee'), money(d.summary.delivery_fees))}
-        ${stat('🏭', state.lang === 'ar' ? 'التكلفة' : 'Cost', money(d.summary.cost))}
-        ${stat('📈', state.lang === 'ar' ? 'الربح التقديري' : 'Estimated profit', money(d.summary.profit))}
+        ${stat('🏭', state.lang === 'ar' ? 'تكلفة الأصناف المعلومة' : 'Known item cost', money(d.summary.cost))}
+        ${stat('📈', state.lang === 'ar' ? 'ربح تقريبي' : 'Approx. profit',
+          money(d.summary.approx_profit ?? d.summary.profit) + (d.summary.margin_percent ? ' · ' + d.summary.margin_percent + '%' : ''))}
+      </div>
+      <div class="card mt"><h3>${ar() ? 'مقارنة بالفترة اللي قبلها' : 'Compared with previous period'}</h3>
+        <div class="small muted">${esc(d.compare?.from || '')} – ${esc(d.compare?.to || '')}</div>
+        <div class="grid grid-3 mt">
+          <div><span class="muted small">${t('sales')}</span><div><b>${money(d.summary.revenue)}</b>
+            ${d.compare?.revenue_change_percent != null ? `<span class="delta ${d.compare.revenue_change_percent >= 0 ? 'up' : 'down'}">${d.compare.revenue_change_percent >= 0 ? '▲' : '▼'} ${Math.abs(d.compare.revenue_change_percent)}%</span>` : ''}</div>
+            <div class="small muted">${ar() ? 'قبلها' : 'before'}: ${money(d.compare?.revenue || 0)}</div></div>
+          <div><span class="muted small">${t('orders')}</span><div><b>${d.summary.orders}</b>
+            ${d.compare?.orders_change_percent != null ? `<span class="delta ${d.compare.orders_change_percent >= 0 ? 'up' : 'down'}">${d.compare.orders_change_percent >= 0 ? '▲' : '▼'} ${Math.abs(d.compare.orders_change_percent)}%</span>` : ''}</div>
+            <div class="small muted">${ar() ? 'قبلها' : 'before'}: ${d.compare?.orders || 0}</div></div>
+          <div><span class="muted small">${ar() ? 'هامش تقريبي' : 'Approx. margin'}</span>
+            <div><b>${d.summary.margin_percent || 0}%</b></div>
+            <div class="small muted">${ar()
+              ? `من ${d.summary.costed_items || 0} صنف له تكلفة، و${d.summary.uncosted_items || 0} صنف بلا تكلفة مستبعد من حساب الربح. الربح تقريبي ولا يشمل الإيجار والمرتبات وباقي المصروفات.`
+              : `From ${d.summary.costed_items || 0} costed items; ${d.summary.uncosted_items || 0} uncosted items are excluded. Approx. only, excludes rent, salaries and other expenses.`}</div></div>
+        </div>
+        <div class="flex mt">
+          <span class="chip static">🎟️ ${ar() ? 'استخدام كوبونات' : 'Coupon uses'}: ${d.coupons?.uses || 0} · ${money(d.coupons?.discount_total || 0)}</span>
+          <span class="chip static">⭐ ${ar() ? 'نقاط اكتُسبت' : 'Points earned'}: ${d.points?.earned || 0} · ${ar() ? 'استُبدلت' : 'redeemed'}: ${d.points?.redeemed || 0}</span>
+          <span class="chip static">🎁 ${ar() ? 'إحالات' : 'Referrals'}: ${d.referrals?.invited || 0} · ${ar() ? 'أكملوا' : 'completed'}: ${d.referrals?.completed || 0} · ${ar() ? 'نقاطها' : 'points'}: ${d.referrals?.points_granted || 0}</span>
+        </div>
+        <div class="grid grid-2 mt">
+          <div><h4>🕐 ${ar() ? 'أفضل أوقات' : 'Best hours'}</h4>
+            ${(d.best_hours || []).map(x => `<div class="spread small"><span>${String(x.hour).padStart(2, '0')}:00</span><b>${x.orders} · ${money(x.sales)}</b></div>`).join('') || '<p class="muted small">—</p>'}</div>
+          <div><h4>🗓️ ${ar() ? 'أفضل أيام' : 'Best days'}</h4>
+            ${(d.best_days || []).map(x => `<div class="spread small"><span>${(ar() ? ['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'] : ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'])[x.day]}</span><b>${x.orders} · ${money(x.sales)}</b></div>`).join('') || '<p class="muted small">—</p>'}</div>
+        </div>
       </div>
       <div class="card mt"><h3>${t('sales')} — ${state.lang === 'ar' ? 'يوم بيوم' : 'by day'}</h3>
         ${lineChartSvg(d.by_day)}</div>
@@ -3122,6 +3645,8 @@ async function adminSettings(body) {
         ? 'تُفعَّل هذه الخدمات فقط عند ضبط مفاتيحها الحقيقية في متغيرات بيئة الخادم (راجع ملف README). النظام لا يدّعي إرسال بريد أو نجاح دفع دون مزود حقيقي.'
         : 'These activate only when their real keys are set in server environment variables (see README). The system never claims an email was sent or a payment succeeded without a real provider.'}</p>
     </div>
+    <div class="toolbar"><input class="input grow" id="settings-search" type="search"
+      placeholder="🔎 ${ar() ? 'دور في الإعدادات…' : 'Search settings…'}" aria-label="${ar() ? 'بحث في الإعدادات' : 'Search settings'}"></div>
     <form id="settings-form">
       <div class="card mb settings-preview-card"><h3>${state.lang === 'ar' ? 'معاينة مباشرة' : 'Live preview'}</h3>
         <div class="settings-preview" id="settings-preview">
@@ -3165,6 +3690,13 @@ async function adminSettings(body) {
         ${F('point_value_egp', state.lang === 'ar' ? 'قيمة النقطة بالجنيه' : 'Point value in EGP', 'number')}
         ${F('daily_sales_goal', state.lang === 'ar' ? 'هدف مبيعات اليوم (0 = بدون هدف)' : 'Daily sales goal (0 = none)', 'number')}
         ${F('low_stock_threshold', state.lang === 'ar' ? 'تنبيه المخزون عند أو أقل من' : 'Low stock alert at or below', 'number')}
+        ${C('reservations_enabled', ar() ? 'حجز الطاولات' : 'Table booking')}
+        ${F('reservation_max_guests', ar() ? 'أقصى أفراد في الحجز من الموقع' : 'Max guests per online booking', 'number')}
+        ${C('catering_enabled', ar() ? 'طلبات المناسبات والعزومات' : 'Catering requests')}
+        ${F('referral_points', ar() ? 'نقاط الإحالة للطرفين (0 = إيقاف)' : 'Referral points for both (0 = off)', 'number')}
+        ${F('late_new_minutes', ar() ? 'تنبيه تأخير: طلب جديد بعد (دقيقة)' : 'Late alert: new order after (min)', 'number')}
+        ${F('late_confirmed_minutes', ar() ? 'تنبيه تأخير: مؤكد بعد (دقيقة)' : 'Late alert: confirmed after (min)', 'number')}
+        ${F('late_preparing_minutes', ar() ? 'تنبيه تأخير: تحضير بعد (دقيقة)' : 'Late alert: preparing after (min)', 'number')}
         ${C('allow_scheduling', state.lang === 'ar' ? 'السماح بجدولة الطلب' : 'Allow scheduled orders')}
         ${C('require_email_verification', state.lang === 'ar' ? 'اشتراط تأكيد البريد للدخول' : 'Require email verification')}
         ${C('reviews_auto_approve', state.lang === 'ar' ? 'نشر التقييمات تلقائيًا' : 'Auto-approve reviews')}
@@ -3175,7 +3707,8 @@ async function adminSettings(body) {
         ${F('terms_ar', t('terms') + ' (عربي)', 'textarea', true)}${F('terms_en', t('terms') + ' (EN)', 'textarea', true)}
         ${F('refund_ar', t('refund') + ' (عربي)', 'textarea', true)}${F('refund_en', t('refund') + ' (EN)', 'textarea', true)}
       </div></div>
-      <button class="btn">💾 ${t('save')}</button>
+      <button class="btn">💾 ${ar() ? 'حفظ كل الإعدادات' : 'Save all settings'}</button>
+      <span class="small muted">${ar() ? 'التعديلات لا تُحفظ إلا بالضغط على حفظ.' : 'Changes save only when you press save.'}</span>
     </form>
     ${can('backup.manage') ? `<div class="card mt"><h3>🗄️ ${t('backup')}</h3>
       <div class="flex"><a class="btn ghost" href="/api/admin/backup">⬇️ ${state.lang === 'ar' ? 'تنزيل نسخة احتياطية' : 'Download backup'}</a>
@@ -3197,6 +3730,13 @@ async function adminSettings(body) {
     $('#sp-logo', body).innerHTML = logo ? `<img src="${esc(logo)}" alt="">` : '<span>🍽️</span>';
   };
   $('#settings-form', body).addEventListener('input', paintPreview);
+  const settingsSearch = $('#settings-search', body);
+  if (settingsSearch) settingsSearch.oninput = () => {
+    const q = settingsSearch.value.trim().toLowerCase();
+    $$('#settings-form .card', body).forEach(card => {
+      card.style.display = !q || card.textContent.toLowerCase().includes(q) ? '' : 'none';
+    });
+  };
   paintPreview();
   $$('.set-upload', body).forEach(input => input.onchange = async e => {
     const file = e.target.files[0]; if (!file) return;

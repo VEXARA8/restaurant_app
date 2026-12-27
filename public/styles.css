@@ -973,3 +973,19 @@ table.tbl th,table.tbl td{padding:.55rem .6rem}
   .quick-input{width:78px}
   .attention-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
 }
+
+/* حجوزات ومناسبات وإحالة وتنبيه تأخير — هادي وبسيط */
+.service-cards{gap:.7rem}
+.service-card{display:flex;align-items:center;gap:.8rem;color:var(--text);padding:.85rem 1rem}
+.service-card .ic{font-size:1.5rem;line-height:1}
+.service-card b{display:block;font-size:1rem}
+.service-card small{color:var(--muted);font-size:.85rem}
+.referral-code{border:1px dashed var(--border-strong,var(--border));border-radius:13px;padding:.7rem .9rem;background:var(--surface2)}
+.referral-code>b{font-size:1.25rem;letter-spacing:.06em}
+.late-tag{color:var(--danger);font-weight:700;font-size:.82rem;white-space:nowrap}
+.chip.static{cursor:default}
+@media (max-width:640px){
+  .service-cards{grid-template-columns:1fr}
+  .service-card{padding:.75rem .85rem}
+  .referral-code{flex-wrap:wrap;gap:.6rem}
+}

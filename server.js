@@ -84,7 +84,7 @@ CREATE TABLE IF NOT EXISTS permissions(key TEXT PRIMARY KEY, name_ar TEXT, name_
 CREATE TABLE IF NOT EXISTS role_permissions(role_id TEXT, permission_key TEXT, PRIMARY KEY(role_id, permission_key));
 CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY, name TEXT, email TEXT UNIQUE, phone TEXT UNIQUE, password_hash TEXT,
   is_active INTEGER DEFAULT 1, email_verified INTEGER DEFAULT 0, phone_verified INTEGER DEFAULT 0,
-  points INTEGER DEFAULT 0, admin_notes TEXT DEFAULT '', last_login_at TEXT, created_at TEXT, deleted_at TEXT);
+  points INTEGER DEFAULT 0, admin_notes TEXT DEFAULT '', tags TEXT DEFAULT '', referral_code TEXT, referred_by TEXT DEFAULT '', referral_rewarded INTEGER DEFAULT 0, last_login_at TEXT, created_at TEXT, deleted_at TEXT);
 CREATE TABLE IF NOT EXISTS user_roles(user_id TEXT, role_id TEXT, PRIMARY KEY(user_id, role_id));
 CREATE TABLE IF NOT EXISTS user_permissions(user_id TEXT, permission_key TEXT, effect TEXT, PRIMARY KEY(user_id, permission_key));
 CREATE TABLE IF NOT EXISTS sessions(id TEXT PRIMARY KEY, user_id TEXT, token_hash TEXT UNIQUE, expires_at TEXT, created_at TEXT, ip TEXT, ua TEXT);
@@ -135,6 +135,16 @@ CREATE INDEX IF NOT EXISTS idx_products_cat ON products(category_id, sort);
 CREATE INDEX IF NOT EXISTS idx_items_order ON order_items(order_id);
 CREATE INDEX IF NOT EXISTS idx_notif_user ON notifications(user_id, is_read, created_at);
 CREATE TABLE IF NOT EXISTS files(id TEXT PRIMARY KEY, kind TEXT, name TEXT UNIQUE, mime TEXT, data TEXT, created_at TEXT);
+CREATE TABLE IF NOT EXISTS reservations(id TEXT PRIMARY KEY, code TEXT UNIQUE, user_id TEXT, branch_id TEXT,
+  customer_name TEXT, phone TEXT, guests INTEGER, reserved_at TEXT, notes TEXT DEFAULT '', status TEXT DEFAULT 'pending',
+  internal_notes TEXT DEFAULT '', created_at TEXT, updated_at TEXT);
+CREATE TABLE IF NOT EXISTS catering_requests(id TEXT PRIMARY KEY, code TEXT UNIQUE, user_id TEXT,
+  customer_name TEXT, phone TEXT, event_date TEXT, guests INTEGER, budget REAL, details TEXT DEFAULT '',
+  status TEXT DEFAULT 'new', internal_notes TEXT DEFAULT '', created_at TEXT, updated_at TEXT);
+CREATE INDEX IF NOT EXISTS idx_reservations_status ON reservations(status, reserved_at);
+CREATE INDEX IF NOT EXISTS idx_reservations_user ON reservations(user_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_catering_status ON catering_requests(status, event_date);
+CREATE INDEX IF NOT EXISTS idx_catering_user ON catering_requests(user_id, created_at);
 `;
 
 /* ---------------- Permissions & roles seed ---------------- */
@@ -166,13 +176,17 @@ const PERMS = [
   ['notifications.view', 'عرض إشعارات الإدارة', 'View admin notifications', 'الإشعارات'],
   ['audit.view', 'عرض سجل العمليات', 'View audit log', 'الأمان'],
   ['backup.manage', 'النسخ الاحتياطي والاستعادة', 'Backup & restore', 'الأمان'],
+  ['reservations.view', 'عرض حجوزات الطاولات', 'View table reservations', 'الحجوزات'],
+  ['reservations.manage', 'إدارة حجوزات الطاولات', 'Manage table reservations', 'الحجوزات'],
+  ['catering.view', 'عرض طلبات المناسبات', 'View catering requests', 'المناسبات'],
+  ['catering.manage', 'إدارة طلبات المناسبات', 'Manage catering requests', 'المناسبات'],
 ];
 const ROLE_DEFS = [
   ['super_admin', 'المشرف العام', 'Super Admin', PERMS.map(p => p[0])],
   ['owner', 'المالك', 'Owner', PERMS.map(p => p[0]).filter(k => k !== 'backup.manage')],
-  ['admin', 'مدير النظام', 'Admin', ['dashboard.view', 'orders.view', 'orders.manage', 'orders.assign', 'products.view', 'products.manage', 'categories.manage', 'coupons.manage', 'customers.view', 'customers.manage', 'branches.manage', 'payments.view', 'payments.manage', 'reports.view', 'reviews.moderate', 'notifications.view']],
-  ['manager', 'مدير الفرع', 'Manager', ['dashboard.view', 'orders.view', 'orders.manage', 'orders.assign', 'products.view', 'coupons.manage', 'customers.view', 'staff.view', 'reports.view', 'notifications.view']],
-  ['cashier', 'الكاشير', 'Cashier', ['dashboard.view', 'orders.view', 'orders.manage', 'payments.view', 'payments.manage', 'notifications.view']],
+  ['admin', 'مدير النظام', 'Admin', ['dashboard.view', 'orders.view', 'orders.manage', 'orders.assign', 'products.view', 'products.manage', 'categories.manage', 'coupons.manage', 'customers.view', 'customers.manage', 'branches.manage', 'payments.view', 'payments.manage', 'reports.view', 'reviews.moderate', 'notifications.view', 'reservations.view', 'reservations.manage', 'catering.view', 'catering.manage']],
+  ['manager', 'مدير الفرع', 'Manager', ['dashboard.view', 'orders.view', 'orders.manage', 'orders.assign', 'products.view', 'coupons.manage', 'customers.view', 'staff.view', 'reports.view', 'notifications.view', 'reservations.view', 'reservations.manage', 'catering.view', 'catering.manage']],
+  ['cashier', 'الكاشير', 'Cashier', ['dashboard.view', 'orders.view', 'orders.manage', 'payments.view', 'payments.manage', 'notifications.view', 'reservations.view', 'reservations.manage', 'catering.view']],
   ['kitchen', 'المطبخ', 'Kitchen Staff', ['kitchen.view', 'kitchen.update', 'notifications.view']],
   ['delivery', 'التوصيل', 'Delivery Staff', ['delivery.view', 'delivery.update', 'notifications.view']],
   ['customer', 'عميل', 'Customer', []],
@@ -190,6 +204,23 @@ async function seedRoles() {
       for (const k of perms) await ins.run(id, k);
     }
   }
+  /* منح صلاحيات الحجوزات/المناسبات مرة واحدة للأدوار النظامية الموجودة أصلًا،
+     حتى لا تُعاد إذا أزالها صاحب المطعم لاحقًا من إدارة الرتب. */
+  try {
+    const flag = await db.prepare("SELECT value FROM settings WHERE key='reservations_perms_v1'").get();
+    if (!flag) {
+      const grants = { owner: ['reservations.view', 'reservations.manage', 'catering.view', 'catering.manage'],
+        admin: ['reservations.view', 'reservations.manage', 'catering.view', 'catering.manage'],
+        manager: ['reservations.view', 'reservations.manage', 'catering.view', 'catering.manage'],
+        cashier: ['reservations.view', 'reservations.manage', 'catering.view'] };
+      for (const [slug, keys] of Object.entries(grants)) {
+        const role = await db.prepare('SELECT id FROM roles WHERE slug=?').get(slug);
+        if (role) for (const k of keys)
+          await db.prepare('INSERT OR IGNORE INTO role_permissions(role_id,permission_key) VALUES(?,?)').run(role.id, k);
+      }
+      await db.prepare("INSERT INTO settings(key,value) VALUES('reservations_perms_v1','1') ON CONFLICT(key) DO UPDATE SET value='1'").run();
+    }
+  } catch { /* الإعدادات قد لا تكون جاهزة في أول تهيئة جزئية */ }
 }
 
 const DEFAULT_SETTINGS = {
@@ -213,6 +244,8 @@ const DEFAULT_SETTINGS = {
   require_email_verification: 0, reviews_auto_approve: 0,
   open_time: '11:00', close_time: '00:00', timezone: 'Africa/Cairo',
   daily_sales_goal: 0, low_stock_threshold: 5,
+  reservations_enabled: 1, reservation_max_guests: 12, catering_enabled: 1, referral_points: 50,
+  late_new_minutes: 15, late_confirmed_minutes: 20, late_preparing_minutes: 40,
 };
 async function getSetting(k) {
   const r = await db.prepare('SELECT value FROM settings WHERE key=?').get(k);
@@ -241,9 +274,39 @@ async function seedPaymentMethods() {
   for (let i = 0; i < pm.length; i++) { const m = pm[i]; await ins.run(uid(), ...m.slice(0, 8), m[8], i); }
 }
 
+/* أعمدة إضافية آمنة لقواعد موجودة أصلًا: تُضاف إن غابت، ولا تُحذف أو تُعدَّل بيانات. */
+async function ensureColumns() {
+  const cols = [
+    ['users', 'admin_notes', "TEXT DEFAULT ''"], ['users', 'tags', "TEXT DEFAULT ''"],
+    ['users', 'referral_code', 'TEXT'], ['users', 'referred_by', "TEXT DEFAULT ''"],
+    ['users', 'referral_rewarded', 'INTEGER DEFAULT 0'], ['products', 'cost_price', 'REAL DEFAULT 0'],
+  ];
+  for (const [table, col, def] of cols) {
+    try { await db.prepare('ALTER TABLE ' + table + ' ADD COLUMN ' + col + ' ' + def).run(); } catch { /* موجود أصلًا */ }
+  }
+  try { await db.prepare('CREATE UNIQUE INDEX IF NOT EXISTS idx_users_referral_code ON users(referral_code)').run(); } catch {}
+}
+async function makeReferralCode() {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  for (let i = 0; i < 30; i++) {
+    let code = 'W';
+    for (let j = 0; j < 6; j++) code += chars[crypto.randomInt(chars.length)];
+    if (!await db.prepare('SELECT 1 FROM users WHERE referral_code=?').get(code)) return code;
+  }
+  return 'W' + crypto.randomBytes(4).toString('hex').toUpperCase();
+}
+async function ensureReferralCodes() {
+  try {
+    const rows = await db.prepare("SELECT id FROM users WHERE referral_code IS NULL OR referral_code='' LIMIT 500").all();
+    for (const r of rows)
+      await db.prepare('UPDATE users SET referral_code=? WHERE id=?').run(await makeReferralCode(), r.id);
+  } catch { /* لا نعطل الإقلاع بسبب الإحالة */ }
+}
 async function initDb() {
   await db.exec(SCHEMA);
+  await ensureColumns();
   await seedRoles();
+  await ensureReferralCodes();
   await seedPaymentMethods();
   await expandMenuOnce();
 }
@@ -301,7 +364,7 @@ async function publicUser(u) {
   if (!u) return null;
   const roles = await userRoles(u.id);
   return {
-    id: u.id, name: u.name, email: u.email, phone: u.phone, points: u.points,
+    id: u.id, name: u.name, email: u.email, phone: u.phone, points: u.points, referral_code: u.referral_code || '',
     email_verified: !!u.email_verified, phone_verified: !!u.phone_verified,
     is_active: !!u.is_active, created_at: u.created_at, last_login_at: u.last_login_at,
     roles: roles.map(r => ({ id: r.id, slug: r.slug, name_ar: r.name_ar, name_en: r.name_en })),
@@ -452,6 +515,12 @@ async function requirePerm(req, key) {
   if (!(await userPermissions(u.id)).has(key)) throw new ApiError(403, 'ليس لديك صلاحية تنفيذ هذا الإجراء');
   return u;
 }
+async function requireAnyPerm(req, keys) {
+  const u = await requireUser(req);
+  const perms = await userPermissions(u.id);
+  if (!keys.some(k => perms.has(k))) throw new ApiError(403, 'ليس لديك صلاحية تنفيذ هذا الإجراء');
+  return u;
+}
 const cleanPhone = p => String(p || '').replace(/[^\d+]/g, '');
 const validEmail = e => /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(String(e || ''));
 function str(v, max = 500) { return String(v ?? '').trim().slice(0, max); }
@@ -459,6 +528,17 @@ function num(v, def = 0) { const n = Number(v); return Number.isFinite(n) ? n : 
 function bool(v) { return v === true || v === 1 || v === '1' ? 1 : 0; }
 
 /* ---------------- Catalog serialization & pricing ---------------- */
+/* وسوم حقيقية من بيانات الصنف نفسه (اسم/وصف/مكونات)، لا من جدول منفصل. */
+function productTags(p) {
+  const text = ((p.name_ar || '') + ' ' + (p.desc_ar || '') + ' ' + (p.ingredients_ar || '') + ' ' +
+    (p.name_en || '') + ' ' + (p.desc_en || '') + ' ' + (p.ingredients_en || '')).toLowerCase();
+  const tags = [];
+  if (/حار|شطة|سبايسي|spicy|hot pepper|chili/.test(text)) tags.push('spicy');
+  if (!/لحم|دجاج|فراخ|سمك|جمبري|بيض|بسطرمة|كفتة|كباب|شاورما|برجر|beef|chicken|fish|shrimp|egg|meat/.test(text) &&
+      /خضار|سلطة|حمص|عدس|فول|طعمية|باذنجان|مشروم|vegetable|salad|hummus|lentil|falafel|mushroom/.test(text)) tags.push('veggie');
+  if (/عائلي|كيلو|فرختان|بيتزتان|family|kilo/.test(text)) tags.push('family');
+  return tags;
+}
 async function productRow(p, branchId) {
   const options = await db.prepare('SELECT * FROM product_options WHERE product_id=? ORDER BY kind, sort').all(p.id);
   const rating = await db.prepare("SELECT AVG(rating) avg, COUNT(*) c FROM reviews WHERE product_id=? AND status='approved'").get(p.id);
@@ -469,6 +549,7 @@ async function productRow(p, branchId) {
     track_stock: !!p.track_stock, options, branch_ids: branches,
     rating: rating.c ? round2(rating.avg) : null, rating_count: rating.c, sold: sold.q,
     discount_percent: p.compare_price && p.compare_price > p.price ? Math.round((1 - p.price / p.compare_price) * 100) : 0,
+    tags: productTags(p),
   };
 }
 async function priceCartItems(items, branchId) {
@@ -586,7 +667,7 @@ async function validateScheduled(value) {
 const ORDER_STATUSES = ['new', 'reviewing', 'confirmed', 'preparing', 'ready', 'out_for_delivery', 'delivered', 'cancelled'];
 const STATUS_AR = { new: 'جديد', reviewing: 'قيد المراجعة', confirmed: 'تم التأكيد', preparing: 'قيد التحضير', ready: 'جاهز للاستلام', out_for_delivery: 'خرج للتوصيل', delivered: 'تم التسليم', cancelled: 'ملغي' };
 async function orderRow(o, withItems = true) {
-  const out = { ...o, status_ar: STATUS_AR[o.status] || o.status };
+  const out = { ...o, status_ar: STATUS_AR[o.status] || o.status, ...lateInfo(o, await allSettings()) };
   if (withItems) out.items = (await db.prepare('SELECT * FROM order_items WHERE order_id=?').all(o.id))
     .map(i => ({ ...i, options: JSON.parse(i.options || '[]') }));
   out.history = await db.prepare('SELECT * FROM order_history WHERE order_id=? ORDER BY created_at').all(o.id);
@@ -596,6 +677,35 @@ async function orderRow(o, withItems = true) {
   out.payment_name_ar = pm?.name_ar || o.payment_method; out.payment_name_en = pm?.name_en || o.payment_method;
   if (o.assigned_to) { const a = await db.prepare('SELECT name FROM users WHERE id=?').get(o.assigned_to); out.assigned_name = a?.name || ''; }
   return out;
+}
+/* طلب متأخر: عمر الحالة الحالية (من آخر تحديث) تجاوز حدًا مضبوطًا من الإعدادات. */
+function lateInfo(o, settings) {
+  const limits = { new: num(settings.late_new_minutes, 15), confirmed: num(settings.late_confirmed_minutes, 20),
+    preparing: num(settings.late_preparing_minutes, 40) };
+  const limit = limits[o.status];
+  const since = o.updated_at || o.created_at;
+  const ageMs = since ? Date.now() - new Date(since).getTime() : 0;
+  const age = Math.floor(ageMs / 60000);
+  const isLate = !!limit && limit > 0 && ageMs > limit * 60000;
+  return { age_minutes: Math.max(0, age), is_late: isLate,
+    late_minutes: isLate ? Math.max(1, Math.ceil(ageMs / 60000 - limit)) : 0, late_limit: limit || 0 };
+}
+const RESERVATION_STATUSES = ['pending', 'confirmed', 'rejected', 'cancelled', 'arrived'];
+const RESERVATION_AR = { pending: 'قيد المراجعة', confirmed: 'مؤكد', rejected: 'مرفوض', cancelled: 'ملغي', arrived: 'حضر' };
+const CATERING_STATUSES = ['new', 'contacted', 'confirmed', 'cancelled'];
+const CATERING_AR = { new: 'جديد', contacted: 'تم التواصل', confirmed: 'مؤكد', cancelled: 'ملغي' };
+async function reservationRow(r) {
+  const branch = r.branch_id ? await db.prepare('SELECT name_ar,name_en FROM branches WHERE id=?').get(r.branch_id) : null;
+  return { ...r, status_ar: RESERVATION_AR[r.status] || r.status,
+    branch_name_ar: branch?.name_ar || '', branch_name_en: branch?.name_en || '' };
+}
+function cateringRow(c) { return { ...c, status_ar: CATERING_AR[c.status] || c.status }; }
+async function uniqueCode(prefix, table) {
+  const stamp = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+  let code;
+  do { code = prefix + '-' + stamp + '-' + crypto.randomInt(1000, 10000); }
+  while (await db.prepare('SELECT 1 FROM ' + table + ' WHERE code=?').get(code));
+  return code;
 }
 async function whatsappMessage(o) {
   const s = await allSettings();
@@ -808,8 +918,8 @@ R('POST', '/api/setup', async (req, res, { body, send }) => {
   if (!name || !validEmail(email) || String(body.password || '').length < 8) bad('أدخل الاسم وبريدًا صحيحًا وكلمة مرور 8 أحرف على الأقل');
   if (await db.prepare('SELECT 1 FROM users WHERE email=?').get(email)) bad('هذا البريد مسجل من قبل');
   const id = uid();
-  await db.prepare('INSERT INTO users(id,name,email,phone,password_hash,email_verified,created_at) VALUES(?,?,?,?,?,1,?)')
-    .run(id, name, email, phone || null, await hashPassword(body.password), now());
+  await db.prepare('INSERT INTO users(id,name,email,phone,password_hash,email_verified,referral_code,created_at) VALUES(?,?,?,?,?,1,?,?)')
+    .run(id, name, email, phone || null, await hashPassword(body.password), await makeReferralCode(), now());
   const role = await db.prepare("SELECT id FROM roles WHERE slug='super_admin'").get();
   await db.prepare('INSERT INTO user_roles(user_id,role_id) VALUES(?,?)').run(id, role.id);
   if (body.restaurant_name_ar) await setSetting('restaurant_name_ar', str(body.restaurant_name_ar, 120));
@@ -842,6 +952,7 @@ R('GET', '/api/products', async (req, res, { query, send }) => {
   }
   let out = await Promise.all(rows.map(async p => await productRow(p, branch)));
   if (query.flag) out = out.filter(p => p['is_' + query.flag]);
+  if (query.tag && ['spicy', 'veggie', 'family'].includes(query.tag)) out = out.filter(p => p.tags.includes(query.tag));
   if (query.on_sale) out = out.filter(p => p.discount_percent > 0);
   const sorts = { price_asc: (a, b) => a.price - b.price, price_desc: (a, b) => b.price - a.price,
     popular: (a, b) => b.sold - a.sold, rating: (a, b) => (b.rating || 0) - (a.rating || 0), newest: (a, b) => b.created_at.localeCompare(a.created_at) };
@@ -926,9 +1037,16 @@ R('POST', '/api/auth/register', async (req, res, { body, send }) => {
     bad('أدخل الاسم والبريد ورقم هاتف صحيح وكلمة مرور 8 أحرف على الأقل');
   if (await db.prepare('SELECT 1 FROM users WHERE email=? AND deleted_at IS NULL').get(email)) bad('هذا البريد مسجل من قبل، سجّل الدخول');
   if (await db.prepare('SELECT 1 FROM users WHERE phone=? AND deleted_at IS NULL').get(phone)) bad('رقم الهاتف مسجل من قبل');
+  let referrer = null;
+  const refCode = str(body.referral_code, 30).toUpperCase();
+  if (refCode) {
+    referrer = await db.prepare('SELECT * FROM users WHERE referral_code=? AND deleted_at IS NULL AND is_active=1').get(refCode);
+    if (!referrer) bad('كود الإحالة غير صحيح، راجعه أو اتركه فارغًا');
+    if (referrer.email === email || referrer.phone === phone) bad('لا يمكن استخدام كود إحالتك لنفسك');
+  }
   const id = uid();
-  await db.prepare('INSERT INTO users(id,name,email,phone,password_hash,created_at) VALUES(?,?,?,?,?,?)')
-    .run(id, name, email, phone, await hashPassword(body.password), now());
+  await db.prepare('INSERT INTO users(id,name,email,phone,password_hash,referral_code,referred_by,created_at) VALUES(?,?,?,?,?,?,?,?)')
+    .run(id, name, email, phone, await hashPassword(body.password), await makeReferralCode(), referrer?.id || '', now());
   const role = await db.prepare("SELECT id FROM roles WHERE slug='customer'").get();
   await db.prepare('INSERT INTO user_roles(user_id,role_id) VALUES(?,?)').run(id, role.id);
   const token = await makeToken(id, 'verify_email', 48);
@@ -999,8 +1117,8 @@ R('POST', '/api/auth/phone/request', async (req, res, { body, send }) => {
   let u = await db.prepare('SELECT * FROM users WHERE phone=? AND deleted_at IS NULL').get(phone);
   if (!u) {
     const id = uid();
-    await db.prepare('INSERT INTO users(id,name,email,phone,password_hash,created_at) VALUES(?,?,?,?,?,?)')
-      .run(id, str(body.name, 120) || 'عميل', null, phone, await hashPassword(crypto.randomBytes(24).toString('hex')), now());
+    await db.prepare('INSERT INTO users(id,name,email,phone,password_hash,referral_code,created_at) VALUES(?,?,?,?,?,?,?)')
+      .run(id, str(body.name, 120) || 'عميل', null, phone, await hashPassword(crypto.randomBytes(24).toString('hex')), await makeReferralCode(), now());
     const role = await db.prepare("SELECT id FROM roles WHERE slug='customer'").get();
     await db.prepare('INSERT INTO user_roles(user_id,role_id) VALUES(?,?)').run(id, role.id);
     u = await db.prepare('SELECT * FROM users WHERE id=?').get(id);
@@ -1115,6 +1233,98 @@ R('POST', '/api/account/notifications/read', async (req, res, { send }) => {
   for (const n of await db.prepare('SELECT * FROM notifications WHERE is_read=0').all())
     if (n.user_id === u.id || slugs.includes(n.role_slug)) await db.prepare('UPDATE notifications SET is_read=1 WHERE id=?').run(n.id);
   send({ ok: true });
+});
+
+/* حجز طاولة وطلبات مناسبات: حالة أولى صادقة بانتظار مراجعة المطعم، لا تأكيد كاذب */
+R('POST', '/api/reservations', async (req, res, { body, send }) => {
+  if (!rateLimit('reservation:' + req.socket.remoteAddress, 10, 3600e3)) throw new ApiError(429, 'طلبات حجز كثيرة، حاول بعد قليل');
+  const settings = await allSettings();
+  if (!num(settings.reservations_enabled, 1)) bad('حجز الطاولات غير متاح حاليًا، تواصل معنا بالهاتف أو واتساب');
+  const user = await sessionUser(req);
+  const name = str(body.customer_name || body.name, 120), phone = cleanPhone(body.phone);
+  if (!name || phone.length < 8) bad('أدخل الاسم ورقم هاتف صحيح');
+  const branch = await db.prepare('SELECT * FROM branches WHERE id=? AND is_active=1').get(str(body.branch_id, 80));
+  if (!branch) bad('اختر فرعًا صحيحًا');
+  const maxGuests = Math.max(1, Math.floor(num(settings.reservation_max_guests, 12)));
+  const guests = Math.floor(num(body.guests, 0));
+  if (!(guests >= 1 && guests <= maxGuests)) bad('عدد الأفراد من 1 إلى ' + maxGuests + ' للحجز من الموقع، وللأعداد الأكبر كلمنا واتساب');
+  const when = new Date(body.reserved_at || '');
+  if (Number.isNaN(when.getTime())) bad('اختر تاريخ ووقت الحجز');
+  if (when.getTime() < Date.now() + 30 * 60e3) bad('اختر موعدًا بعد نصف ساعة على الأقل من الآن');
+  if (when.getTime() > Date.now() + 60 * 86400e3) bad('يمكن الحجز حتى 60 يومًا مقدمًا فقط');
+  if (!isOpenAt(settings, when)) bad('الموعد المختار خارج مواعيد عمل المطعم (' + settings.open_time + ' – ' + settings.close_time + ')');
+  const id = uid(), code = await uniqueCode('T', 'reservations');
+  await db.prepare(`INSERT INTO reservations(id,code,user_id,branch_id,customer_name,phone,guests,reserved_at,notes,status,created_at,updated_at)
+    VALUES(?,?,?,?,?,?,?,?,?,'pending',?,?)`).run(id, code, user?.id || null, branch.id, name, phone, guests,
+    when.toISOString(), str(body.notes, 600), now(), now());
+  await notifyStaff('حجز طاولة جديد ' + code, name + ' — ' + guests + ' أفراد — ' + when.toISOString().slice(0, 16).replace('T', ' '), '#/admin/reservations');
+  if (user) await notify(user.id, '', 'استلمنا طلب حجزك ' + code, 'الحجز قيد المراجعة وسنعلمك عند التأكيد', '#/account?tab=bookings');
+  await audit(user?.id || '', 'reservation.create', 'reservation', id, code, req.socket.remoteAddress);
+  send({ ok: true, reservation: await reservationRow(await db.prepare('SELECT * FROM reservations WHERE id=?').get(id)),
+    message: 'استلمنا طلب الحجز وهو قيد المراجعة الآن، وليس مؤكدًا بعد. هنأكد لك من المطعم.' });
+});
+R('GET', '/api/reservations/track', async (req, res, { query, send }) => {
+  if (!rateLimit('reservation-track:' + req.socket.remoteAddress, 60, 3600e3)) throw new ApiError(429, 'محاولات كثيرة، انتظر قليلًا');
+  const r = await db.prepare('SELECT * FROM reservations WHERE code=?').get(str(query.code, 40));
+  const user = await sessionUser(req);
+  if (!r || !(r.phone === cleanPhone(query.phone) || (user && (r.user_id === user.id || await isStaff(user)))))
+    throw new ApiError(404, 'لم نجد حجزًا بهذا الرقم ورقم الهاتف');
+  send({ reservation: await reservationRow(r) });
+});
+R('POST', '/api/catering', async (req, res, { body, send }) => {
+  if (!rateLimit('catering:' + req.socket.remoteAddress, 10, 3600e3)) throw new ApiError(429, 'طلبات كثيرة، حاول بعد قليل');
+  const settings = await allSettings();
+  if (!num(settings.catering_enabled, 1)) bad('طلبات المناسبات غير متاحة حاليًا، تواصل معنا بالهاتف أو واتساب');
+  const user = await sessionUser(req);
+  const name = str(body.customer_name || body.name, 120), phone = cleanPhone(body.phone);
+  const details = str(body.details, 2000);
+  if (!name || phone.length < 8) bad('أدخل الاسم ورقم هاتف صحيح');
+  if (details.length < 5) bad('اكتب تفاصيل المناسبة باختصار عشان نقدر نرد عليك صح');
+  const when = new Date(body.event_date || '');
+  if (Number.isNaN(when.getTime())) bad('اختر تاريخ المناسبة');
+  if (when.getTime() < Date.now() + 3600e3) bad('اختر تاريخًا قادمًا للمناسبة');
+  if (when.getTime() > Date.now() + 180 * 86400e3) bad('يمكن طلب المناسبة حتى 180 يومًا مقدمًا فقط');
+  const guests = Math.floor(num(body.guests, 0));
+  if (!(guests >= 1 && guests <= 5000)) bad('عدد الأفراد من 1 إلى 5000');
+  const budget = body.budget === '' || body.budget == null ? null : num(body.budget, -1);
+  if (budget !== null && !(budget >= 0 && budget <= 10000000)) bad('الميزانية التقريبية غير صالحة');
+  const id = uid(), code = await uniqueCode('C', 'catering_requests');
+  await db.prepare(`INSERT INTO catering_requests(id,code,user_id,customer_name,phone,event_date,guests,budget,details,status,created_at,updated_at)
+    VALUES(?,?,?,?,?,?,?,?,?,'new',?,?)`).run(id, code, user?.id || null, name, phone, when.toISOString(),
+    guests, budget, details, now(), now());
+  await notifyStaff('طلب مناسبة جديد ' + code, name + ' — ' + guests + ' أفراد', '#/admin/catering');
+  if (user) await notify(user.id, '', 'استلمنا طلب المناسبة ' + code, 'هنراجع التفاصيل ونتواصل معاك', '#/account?tab=bookings');
+  await audit(user?.id || '', 'catering.create', 'catering', id, code, req.socket.remoteAddress);
+  send({ ok: true, catering: cateringRow(await db.prepare('SELECT * FROM catering_requests WHERE id=?').get(id)),
+    message: 'وصلنا طلبك، هنراجع التفاصيل ونتواصل معاك. السعر النهائي يتحدد بعد الاتفاق على التفاصيل.' });
+});
+R('GET', '/api/catering/track', async (req, res, { query, send }) => {
+  if (!rateLimit('catering-track:' + req.socket.remoteAddress, 60, 3600e3)) throw new ApiError(429, 'محاولات كثيرة، انتظر قليلًا');
+  const c = await db.prepare('SELECT * FROM catering_requests WHERE code=?').get(str(query.code, 40));
+  const user = await sessionUser(req);
+  if (!c || !(c.phone === cleanPhone(query.phone) || (user && (c.user_id === user.id || await isStaff(user)))))
+    throw new ApiError(404, 'لم نجد طلب مناسبة بهذا الرقم ورقم الهاتف');
+  send({ catering: cateringRow(c) });
+});
+R('GET', '/api/account/bookings', async (req, res, { send }) => {
+  const u = await requireUser(req);
+  send({
+    reservations: await Promise.all((await db.prepare('SELECT * FROM reservations WHERE user_id=? ORDER BY created_at DESC LIMIT 50').all(u.id)).map(reservationRow)),
+    catering: (await db.prepare('SELECT * FROM catering_requests WHERE user_id=? ORDER BY created_at DESC LIMIT 50').all(u.id)).map(cateringRow),
+  });
+});
+R('GET', '/api/account/referral', async (req, res, { send }) => {
+  let u = await requireUser(req);
+  if (!u.referral_code) {
+    await db.prepare('UPDATE users SET referral_code=? WHERE id=?').run(await makeReferralCode(), u.id);
+    u = await db.prepare('SELECT * FROM users WHERE id=?').get(u.id);
+  }
+  const invited = (await db.prepare('SELECT COUNT(*) c FROM users WHERE referred_by=? AND deleted_at IS NULL').get(u.id)).c;
+  const completed = (await db.prepare('SELECT COUNT(*) c FROM users WHERE referred_by=? AND referral_rewarded=1 AND deleted_at IS NULL').get(u.id)).c;
+  const transactions = await db.prepare(`SELECT points, reason, order_id, created_at FROM loyalty_transactions
+    WHERE user_id=? AND reason LIKE '%إحالة%' ORDER BY created_at DESC LIMIT 50`).all(u.id);
+  send({ referral_code: u.referral_code, referral_points: Math.max(0, Math.floor(num(await getSetting('referral_points'), 0))),
+    invited, completed, transactions, points: u.points });
 });
 
 /* Checkout & orders */
@@ -1311,6 +1521,7 @@ R('GET', '/api/admin/dashboard', async (req, res, { send }) => {
     series.push({ date: d, sales: round2(r.s), orders: r.c });
   }
   const dailyGoalValue = num(await getSetting('daily_sales_goal'), 0);
+  const dashSettings = await allSettings();
   send({
     total_sales: round2(sales.s), total_orders: sales.c,
     today_sales: round2(today.s), today_orders: today.c,
@@ -1329,7 +1540,28 @@ R('GET', '/api/admin/dashboard', async (req, res, { send }) => {
     recent_orders: await Promise.all((await db.prepare('SELECT * FROM orders ORDER BY created_at DESC LIMIT 8').all()).map(async o => await orderRow(o, false))),
     low_stock: await db.prepare('SELECT id,name_ar,name_en,stock FROM products WHERE track_stock=1 AND stock<=? AND is_available=1 ORDER BY stock LIMIT 20')
       .all(Math.max(0, Math.floor(num(await getSetting('low_stock_threshold'), 5)))),
+    today_cancelled: (await one("SELECT COUNT(*) c FROM orders WHERE date(created_at)=date('now') AND status='cancelled'")).c,
+    yesterday_cancelled: (await one("SELECT COUNT(*) c FROM orders WHERE date(created_at)=date('now','-1 day') AND status='cancelled'")).c,
+    today_avg: today.c ? round2(today.s / today.c) : 0,
+    yesterday_avg: yesterday.c ? round2(yesterday.s / yesterday.c) : 0,
+    top_today: await db.prepare(`SELECT oi.name_ar, oi.name_en, SUM(oi.qty) qty, SUM(oi.line_total) revenue FROM order_items oi
+      JOIN orders o ON o.id=oi.order_id WHERE o.status<>'cancelled' AND date(o.created_at)=date('now')
+      GROUP BY oi.product_id ORDER BY qty DESC LIMIT 5`).all(),
+    top_week: await db.prepare(`SELECT oi.name_ar, oi.name_en, SUM(oi.qty) qty, SUM(oi.line_total) revenue FROM order_items oi
+      JOIN orders o ON o.id=oi.order_id WHERE o.status<>'cancelled' AND o.created_at>=datetime('now','-7 days')
+      GROUP BY oi.product_id ORDER BY qty DESC LIMIT 5`).all(),
+    peak_hours: await db.prepare(`SELECT CAST(strftime('%H', created_at) AS INTEGER) hour, COUNT(*) orders, COALESCE(SUM(total),0) sales
+      FROM orders WHERE status<>'cancelled' AND created_at>=datetime('now','-30 days') GROUP BY hour ORDER BY orders DESC LIMIT 5`).all(),
+    top_branches: await db.prepare(`SELECT b.name_ar, b.name_en, COUNT(o.id) orders, COALESCE(SUM(o.total),0) sales
+      FROM branches b LEFT JOIN orders o ON o.branch_id=b.id AND o.status<>'cancelled' AND o.created_at>=datetime('now','-30 days')
+      GROUP BY b.id ORDER BY orders DESC LIMIT 5`).all(),
     attention: {
+      late_orders: dashPerms.has('orders.view') ? (await db.prepare("SELECT * FROM orders WHERE status IN ('new','confirmed','preparing')").all())
+        .filter(o => lateInfo(o, dashSettings).is_late).length : 0,
+      pending_reservations: dashPerms.has('reservations.view')
+        ? (await one("SELECT COUNT(*) c FROM reservations WHERE status='pending'")).c : 0,
+      new_catering: dashPerms.has('catering.view')
+        ? (await one("SELECT COUNT(*) c FROM catering_requests WHERE status='new'")).c : 0,
       new_orders: (await one("SELECT COUNT(*) c FROM orders WHERE status='new'")).c,
       pending_payments: dashPerms.has('payments.view') ? (await one("SELECT COUNT(*) c FROM orders WHERE payment_status='proof_submitted'")).c : 0,
       pending_reviews: dashPerms.has('reviews.moderate') ? (await one("SELECT COUNT(*) c FROM reviews WHERE status='pending'")).c : 0,
@@ -1357,6 +1589,7 @@ R('GET', '/api/admin/live', async (req, res, { send }) => {
     latest = await db.prepare('SELECT id, code, customer_name, total, created_at FROM orders WHERE ' + scope.where +
       ' ORDER BY created_at DESC LIMIT 1').get(...scope.args) || null;
   }
+  const liveSettings = await allSettings();
   send({
     new_orders: newOrders,
     latest_order: latest,
@@ -1364,6 +1597,13 @@ R('GET', '/api/admin/live', async (req, res, { send }) => {
       ? (await db.prepare("SELECT COUNT(*) c FROM orders WHERE payment_status='proof_submitted'").get()).c : 0,
     pending_reviews: perms.has('reviews.moderate')
       ? (await db.prepare("SELECT COUNT(*) c FROM reviews WHERE status='pending'").get()).c : 0,
+    pending_reservations: perms.has('reservations.view')
+      ? (await db.prepare("SELECT COUNT(*) c FROM reservations WHERE status='pending'").get()).c : 0,
+    new_catering: perms.has('catering.view')
+      ? (await db.prepare("SELECT COUNT(*) c FROM catering_requests WHERE status='new'").get()).c : 0,
+    late_orders: scope && perms.has('orders.view')
+      ? (await db.prepare("SELECT * FROM orders WHERE status IN ('new','confirmed','preparing')").all())
+          .filter(o => lateInfo(o, liveSettings).is_late).length : 0,
     server_time: now(),
   });
 });
@@ -1372,10 +1612,10 @@ R('GET', '/api/admin/search', async (req, res, { query, send }) => {
   const user = await requireUser(req);
   if (!rateLimit('admin-search:' + user.id, 120, 60e3)) throw new ApiError(429, 'عمليات بحث كثيرة، انتظر قليلًا');
   const q = str(query.q, 80).toLowerCase();
-  if (q.length < 2) return send({ orders: [], products: [], customers: [] });
+  if (q.length < 2) return send({ orders: [], products: [], customers: [], reservations: [], catering: [] });
   const perms = await userPermissions(user.id);
   const scope = await scopedOrderFilter(user);
-  let orders = [], products = [], customers = [];
+  let orders = [], products = [], customers = [], reservations = [], catering = [];
   if (scope) {
     orders = (await db.prepare('SELECT id, code, customer_name, phone, status, total, created_at FROM orders WHERE ' + scope.where +
       ' ORDER BY created_at DESC LIMIT 300').all(...scope.args))
@@ -1391,9 +1631,17 @@ R('GET', '/api/admin/search', async (req, res, { query, send }) => {
       WHERE r.slug='customer' AND u.deleted_at IS NULL ORDER BY u.created_at DESC LIMIT 500`).all())
       .filter(u => (u.name + ' ' + (u.email || '') + ' ' + (u.phone || '')).toLowerCase().includes(q)).slice(0, 8);
   }
-  if (!scope && !perms.has('products.view') && !perms.has('customers.view'))
+  if (perms.has('reservations.view')) {
+    reservations = (await db.prepare('SELECT id, code, customer_name, phone, status, guests, reserved_at FROM reservations ORDER BY created_at DESC LIMIT 300').all())
+      .filter(r => (r.code + ' ' + r.customer_name + ' ' + r.phone).toLowerCase().includes(q)).slice(0, 8);
+  }
+  if (perms.has('catering.view')) {
+    catering = (await db.prepare('SELECT id, code, customer_name, phone, status, guests, event_date FROM catering_requests ORDER BY created_at DESC LIMIT 300').all())
+      .filter(c => (c.code + ' ' + c.customer_name + ' ' + c.phone).toLowerCase().includes(q)).slice(0, 8);
+  }
+  if (!scope && !perms.has('products.view') && !perms.has('customers.view') && !perms.has('reservations.view') && !perms.has('catering.view'))
     throw new ApiError(403, 'ليس لديك صلاحية البحث في لوحة الإدارة');
-  send({ orders, products, customers });
+  send({ orders, products, customers, reservations, catering });
 });
 R('GET', '/api/admin/orders', async (req, res, { query, send }) => {
   const user = await requireUser(req);
@@ -1405,6 +1653,9 @@ R('GET', '/api/admin/orders', async (req, res, { query, send }) => {
   if (query.from) rows = rows.filter(o => o.created_at >= query.from);
   if (query.to) rows = rows.filter(o => o.created_at <= query.to + 'T23:59:59');
   if (query.branch) rows = rows.filter(o => o.branch_id === query.branch);
+  if (query.filter === 'late') { const st = await allSettings(); rows = rows.filter(o => lateInfo(o, st).is_late); }
+  if (query.filter === 'today') rows = rows.filter(o => o.created_at.slice(0, 10) === new Date().toISOString().slice(0, 10));
+  if (query.filter === 'payment_pending') rows = rows.filter(o => o.payment_status === 'proof_submitted');
   send({ orders: await Promise.all(rows.map(async o => await orderRow(o))) });
 });
 R('GET', '/api/admin/orders/:id', async (req, res, { params, send }) => {
@@ -1451,6 +1702,25 @@ R('PATCH', '/api/admin/orders/:id', async (req, res, { params, body, send }) => 
         await db.prepare('INSERT INTO loyalty_transactions(id,user_id,order_id,points,reason,created_at) VALUES(?,?,?,?,?,?)')
           .run(uid(), o.user_id, o.id, earn, 'نقاط طلب ' + o.code, now());
       }
+      /* مكافأة إحالة مرة واحدة عند أول طلب مسلّم للمدعو، للطرفين، حسب إعداد الإدارة */
+      const buyer = await db.prepare('SELECT * FROM users WHERE id=?').get(o.user_id);
+      if (buyer && buyer.referred_by && !buyer.referral_rewarded && buyer.referred_by !== buyer.id) {
+        const priorDelivered = (await db.prepare("SELECT COUNT(*) c FROM orders WHERE user_id=? AND status='delivered' AND id<>?").get(buyer.id, o.id)).c;
+        if (!priorDelivered) {
+          await db.prepare('UPDATE users SET referral_rewarded=1 WHERE id=?').run(buyer.id);
+          const reward = Math.max(0, Math.floor(num(await getSetting('referral_points'), 0)));
+          const referrer = await db.prepare('SELECT * FROM users WHERE id=? AND deleted_at IS NULL').get(buyer.referred_by);
+          if (reward > 0 && referrer) {
+            for (const [uid2, reason] of [[buyer.id, 'نقاط إحالة — أول طلب مسلّم ' + o.code],
+                                         [referrer.id, 'نقاط إحالة — صديقك أكمل أول طلب']]) {
+              await db.prepare('UPDATE users SET points=points+? WHERE id=?').run(reward, uid2);
+              await db.prepare('INSERT INTO loyalty_transactions(id,user_id,order_id,points,reason,created_at) VALUES(?,?,?,?,?,?)')
+                .run(uid(), uid2, o.id, reward, reason, now());
+              await notify(uid2, '', 'نقاط إحالة جديدة', 'أضفنا ' + reward + ' نقطة لحسابك', '#/account?tab=referral');
+            }
+          }
+        }
+      }
       if (o.payment_method.startsWith('cash')) { sets.push("payment_status='paid'"); }
     }
     sets.push('status=?'); args.push(body.status);
@@ -1480,6 +1750,76 @@ R('PATCH', '/api/admin/orders/:id', async (req, res, { params, body, send }) => 
   }
   send({ ok: true, order: await orderRow(await db.prepare('SELECT * FROM orders WHERE id=?').get(o.id)) });
 });
+/* إجراءات جماعية آمنة: تأكيد الطلبات الجديدة فقط، وتخطي الباقي دون كسره */
+R('POST', '/api/admin/orders/bulk', async (req, res, { body, send }) => {
+  const user = await requirePerm(req, 'orders.manage');
+  if (!rateLimit('orders-bulk:' + user.id, 60, 60e3)) throw new ApiError(429, 'عمليات كثيرة، انتظر لحظة');
+  const ids = Array.isArray(body.ids) ? [...new Set(body.ids.map(String))].slice(0, 100) : [];
+  if (!ids.length) bad('اختر طلبًا واحدًا على الأقل');
+  if (body.action !== 'confirm') bad('إجراء جماعي غير معروف');
+  let updated = 0; const skipped = [];
+  for (const id of ids) {
+    const o = await db.prepare('SELECT * FROM orders WHERE id=?').get(id);
+    if (!o || o.status !== 'new') { skipped.push(o?.code || id); continue; }
+    await db.prepare("UPDATE orders SET status='confirmed', updated_at=? WHERE id=?").run(now(), id);
+    await db.prepare('INSERT INTO order_history(id,order_id,status,note,actor_id,created_at) VALUES(?,?,?,?,?,?)')
+      .run(uid(), id, 'confirmed', 'تأكيد جماعي من لوحة الإدارة', user.id, now());
+    if (o.user_id) await notify(o.user_id, '', 'تحديث طلبك ' + o.code, 'الحالة الآن: تم التأكيد', '#/track?code=' + o.code);
+    updated++;
+  }
+  await audit(user.id, 'orders.bulk_confirm', 'order', '', updated + ' طلب', req.socket.remoteAddress);
+  send({ ok: true, updated, skipped });
+});
+R('GET', '/api/admin/reservations', async (req, res, { query, send }) => {
+  await requirePerm(req, 'reservations.view');
+  let rows = await db.prepare('SELECT * FROM reservations ORDER BY reserved_at ASC, created_at DESC LIMIT 500').all();
+  if (query.status) rows = rows.filter(r => r.status === query.status);
+  if (query.q) { const t = String(query.q).toLowerCase(); rows = rows.filter(r => (r.code + ' ' + r.customer_name + ' ' + r.phone).toLowerCase().includes(t)); }
+  send({ reservations: await Promise.all(rows.map(reservationRow)) });
+});
+R('PATCH', '/api/admin/reservations/:id', async (req, res, { params, body, send }) => {
+  const user = await requirePerm(req, 'reservations.manage');
+  const r = await db.prepare('SELECT * FROM reservations WHERE id=?').get(params.id);
+  if (!r) throw new ApiError(404, 'الحجز غير موجود');
+  const sets = [], args = [];
+  if (body.status && body.status !== r.status) {
+    if (!RESERVATION_STATUSES.includes(body.status)) bad('حالة حجز غير صالحة');
+    if (['arrived', 'cancelled', 'rejected'].includes(r.status)) bad('هذا الحجز منتهٍ ولا يمكن تغيير حالته');
+    sets.push('status=?'); args.push(body.status);
+  }
+  if (body.internal_notes !== undefined) { sets.push('internal_notes=?'); args.push(str(body.internal_notes, 1000)); }
+  if (!sets.length) bad('لا يوجد تعديل');
+  await db.prepare('UPDATE reservations SET ' + sets.join(',') + ', updated_at=? WHERE id=?').run(...args, now(), r.id);
+  await audit(user.id, 'reservation.update', 'reservation', r.id, JSON.stringify(body).slice(0, 300), req.socket.remoteAddress);
+  if (body.status && body.status !== r.status && r.user_id)
+    await notify(r.user_id, '', 'تحديث حجزك ' + r.code, 'الحالة الآن: ' + RESERVATION_AR[body.status], '#/account?tab=bookings');
+  send({ ok: true, reservation: await reservationRow(await db.prepare('SELECT * FROM reservations WHERE id=?').get(r.id)) });
+});
+R('GET', '/api/admin/catering', async (req, res, { query, send }) => {
+  await requirePerm(req, 'catering.view');
+  let rows = await db.prepare('SELECT * FROM catering_requests ORDER BY event_date ASC, created_at DESC LIMIT 500').all();
+  if (query.status) rows = rows.filter(c => c.status === query.status);
+  if (query.q) { const t = String(query.q).toLowerCase(); rows = rows.filter(c => (c.code + ' ' + c.customer_name + ' ' + c.phone).toLowerCase().includes(t)); }
+  send({ catering: rows.map(cateringRow) });
+});
+R('PATCH', '/api/admin/catering/:id', async (req, res, { params, body, send }) => {
+  const user = await requirePerm(req, 'catering.manage');
+  const c = await db.prepare('SELECT * FROM catering_requests WHERE id=?').get(params.id);
+  if (!c) throw new ApiError(404, 'طلب المناسبة غير موجود');
+  const sets = [], args = [];
+  if (body.status && body.status !== c.status) {
+    if (!CATERING_STATUSES.includes(body.status)) bad('حالة غير صالحة');
+    if (['confirmed', 'cancelled'].includes(c.status) && body.status !== 'cancelled') bad('هذا الطلب منتهٍ ولا يمكن تغيير حالته');
+    sets.push('status=?'); args.push(body.status);
+  }
+  if (body.internal_notes !== undefined) { sets.push('internal_notes=?'); args.push(str(body.internal_notes, 1000)); }
+  if (!sets.length) bad('لا يوجد تعديل');
+  await db.prepare('UPDATE catering_requests SET ' + sets.join(',') + ', updated_at=? WHERE id=?').run(...args, now(), c.id);
+  await audit(user.id, 'catering.update', 'catering', c.id, JSON.stringify(body).slice(0, 300), req.socket.remoteAddress);
+  if (body.status && body.status !== c.status && c.user_id)
+    await notify(c.user_id, '', 'تحديث طلب المناسبة ' + c.code, 'الحالة الآن: ' + CATERING_AR[body.status], '#/account?tab=bookings');
+  send({ ok: true, catering: cateringRow(await db.prepare('SELECT * FROM catering_requests WHERE id=?').get(c.id)) });
+});
 R('GET', '/api/admin/proof/:file', async (req, res, { params }) => {
   await requirePerm(req, 'payments.view');
   const f = await db.prepare("SELECT * FROM files WHERE name=? AND kind='private'").get(path.basename(params.file));
@@ -1501,6 +1841,11 @@ R('PATCH', '/api/admin/products/:id/quick', async (req, res, { params, body, sen
     sets.push('price=?'); args.push(round2(price));
   }
   if (body.is_available !== undefined) { sets.push('is_available=?'); args.push(bool(body.is_available)); }
+  if (body.cost_price !== undefined) {
+    const cost = num(body.cost_price, -1);
+    if (!(cost >= 0 && cost <= 100000)) bad('التكلفة غير صالحة');
+    sets.push('cost_price=?'); args.push(round2(cost));
+  }
   if (body.stock !== undefined) {
     const stock = Math.floor(num(body.stock, -1));
     if (!(stock >= 0 && stock <= 1000000)) bad('المخزون غير صالح');
@@ -1514,6 +1859,22 @@ R('PATCH', '/api/admin/products/:id/quick', async (req, res, { params, body, sen
   send({ ok: true, product: await productRow(await db.prepare('SELECT * FROM products WHERE id=?').get(params.id)) });
 });
 
+R('POST', '/api/admin/products/bulk', async (req, res, { body, send }) => {
+  const user = await requirePerm(req, 'products.manage');
+  if (!rateLimit('products-bulk:' + user.id, 60, 60e3)) throw new ApiError(429, 'عمليات كثيرة، انتظر لحظة');
+  const ids = Array.isArray(body.ids) ? [...new Set(body.ids.map(String))].slice(0, 200) : [];
+  if (!ids.length) bad('اختر منتجًا واحدًا على الأقل');
+  if (body.is_available === undefined) bad('حدد الإظهار أو الإخفاء');
+  let updated = 0;
+  for (const id of ids) {
+    const before = await db.prepare('SELECT id FROM products WHERE id=?').get(id);
+    if (!before) continue;
+    await db.prepare('UPDATE products SET is_available=?, updated_at=? WHERE id=?').run(bool(body.is_available), now(), id);
+    updated++;
+  }
+  await audit(user.id, 'products.bulk_availability', 'products', '', updated + ' منتج', req.socket.remoteAddress);
+  send({ ok: true, updated });
+});
 /* Generic admin CRUD with backend permission checks */
 function crud(pathBase, table, perm, fields, opts = {}) {
   R('GET', pathBase, async (req, res, { send }) => {
@@ -1644,22 +2005,35 @@ crud('/api/admin/payment-methods', 'payment_methods', 'settings.manage',
         bad('لا يمكن تفعيل بوابة الدفع قبل ربط مفاتيحها الحقيقية في متغيرات الخادم'); },
     guardDelete: async m => { if ((await db.prepare('SELECT COUNT(*) n FROM orders WHERE payment_method=?').get(m.code)).n) bad('طريقة دفع مستخدمة في طلبات، عطّلها بدلًا من حذفها'); } });
 
+async function customerRows(segment) {
+  const rows = await db.prepare(`SELECT u.* FROM users u JOIN user_roles ur ON ur.user_id=u.id JOIN roles r ON r.id=ur.role_id
+    WHERE r.slug='customer' AND u.deleted_at IS NULL ORDER BY u.created_at DESC`).all();
+  const out = await Promise.all(rows.map(async u => {
+    const agg = await db.prepare(`SELECT COUNT(*) c, COALESCE(SUM(total),0) s, MAX(created_at) last_at
+      FROM orders WHERE user_id=? AND status<>'cancelled'`).get(u.id);
+    return { ...await publicUser(u), admin_notes: u.admin_notes, tags: u.tags || '',
+      orders_count: agg.c, total_spent: round2(agg.s), last_order_at: agg.last_at || null,
+      addresses: await db.prepare('SELECT * FROM addresses WHERE user_id=?').all(u.id) };
+  }));
+  const day = 86400e3, nowMs = Date.now();
+  if (segment === 'new') return out.filter(u => new Date(u.created_at).getTime() >= nowMs - 30 * day);
+  if (segment === 'repeat') return out.filter(u => u.orders_count >= 2);
+  if (segment === 'dormant') return out.filter(u => u.orders_count > 0 && u.last_order_at && new Date(u.last_order_at).getTime() < nowMs - 30 * day);
+  if (segment === 'top') return out.filter(u => u.total_spent > 0).sort((a, b) => b.total_spent - a.total_spent).slice(0, 50);
+  return out;
+}
 R('GET', '/api/admin/customers', async (req, res, { query, send }) => {
   await requirePerm(req, 'customers.view');
-  let rows = await db.prepare(`SELECT u.* FROM users u JOIN user_roles ur ON ur.user_id=u.id JOIN roles r ON r.id=ur.role_id
-    WHERE r.slug='customer' AND u.deleted_at IS NULL ORDER BY u.created_at DESC`).all();
-  if (query.q) { const t = String(query.q).toLowerCase(); rows = rows.filter(u => (u.name + ' ' + u.email + ' ' + u.phone).toLowerCase().includes(t)); }
-  send({ customers: await Promise.all(rows.map(async u => {
-    const agg = await db.prepare("SELECT COUNT(*) c, COALESCE(SUM(total),0) s FROM orders WHERE user_id=? AND status<>'cancelled'").get(u.id);
-    return { ...await publicUser(u), admin_notes: u.admin_notes, orders_count: agg.c, total_spent: round2(agg.s),
-      addresses: await db.prepare('SELECT * FROM addresses WHERE user_id=?').all(u.id) };
-  })) });
+  let customers = await customerRows(str(query.segment, 20));
+  if (query.q) { const t = String(query.q).toLowerCase();
+    customers = customers.filter(u => (u.name + ' ' + (u.email || '') + ' ' + (u.phone || '') + ' ' + (u.tags || '')).toLowerCase().includes(t)); }
+  send({ customers });
 });
 R('GET', '/api/admin/customers/:id', async (req, res, { params, send }) => {
   await requirePerm(req, 'customers.view');
   const u = await db.prepare('SELECT * FROM users WHERE id=?').get(params.id);
   if (!u) throw new ApiError(404, 'العميل غير موجود');
-  send({ customer: { ...await publicUser(u), admin_notes: u.admin_notes,
+  send({ customer: { ...await publicUser(u), admin_notes: u.admin_notes, tags: u.tags || '',
     addresses: await db.prepare('SELECT * FROM addresses WHERE user_id=?').all(u.id),
     orders: await Promise.all((await db.prepare('SELECT * FROM orders WHERE user_id=? ORDER BY created_at DESC').all(u.id)).map(async o => await orderRow(o, false))) } });
 });
@@ -1669,6 +2043,7 @@ R('PATCH', '/api/admin/customers/:id', async (req, res, { params, body, send }) 
   if (!u) throw new ApiError(404, 'العميل غير موجود');
   if (body.is_active !== undefined) await db.prepare('UPDATE users SET is_active=? WHERE id=?').run(bool(body.is_active), u.id);
   if (body.admin_notes !== undefined) await db.prepare('UPDATE users SET admin_notes=? WHERE id=?').run(str(body.admin_notes, 1000), u.id);
+  if (body.tags !== undefined) await db.prepare('UPDATE users SET tags=? WHERE id=?').run(str(body.tags, 300), u.id);
   if (body.points_delta !== undefined && num(body.points_delta)) {
     await db.prepare('UPDATE users SET points=MAX(0, points+?) WHERE id=?').run(Math.floor(num(body.points_delta)), u.id);
     await db.prepare('INSERT INTO loyalty_transactions(id,user_id,points,reason,created_at) VALUES(?,?,?,?,?)')
@@ -1700,8 +2075,8 @@ R('POST', '/api/admin/staff', async (req, res, { body, send }) => {
     if (role.slug === 'super_admin' && !actorPerms.has('roles.manage')) throw new ApiError(403, 'إنشاء مشرف عام يحتاج صلاحية إدارة الرتب');
   }
   const id = uid();
-  await db.prepare('INSERT INTO users(id,name,email,phone,password_hash,email_verified,created_at) VALUES(?,?,?,?,?,1,?)')
-    .run(id, name, email, phone || null, await hashPassword(body.password), now());
+  await db.prepare('INSERT INTO users(id,name,email,phone,password_hash,email_verified,referral_code,created_at) VALUES(?,?,?,?,?,1,?,?)')
+    .run(id, name, email, phone || null, await hashPassword(body.password), await makeReferralCode(), now());
   for (const rid of roleIds) await db.prepare('INSERT OR IGNORE INTO user_roles(user_id,role_id) VALUES(?,?)').run(id, rid);
   if (Array.isArray(body.permissions)) for (const p of body.permissions)
     if (PERMS.some(x => x[0] === p.key)) await db.prepare('INSERT OR REPLACE INTO user_permissions(user_id,permission_key,effect) VALUES(?,?,?)')
@@ -1834,8 +2209,34 @@ R('GET', '/api/admin/reports', async (req, res, { query, send }) => {
   for (const o of valid) { const d = o.created_at.slice(0, 10); byDay[d] = byDay[d] || { date: d, sales: 0, orders: 0 }; byDay[d].sales += o.total; byDay[d].orders++; }
   const items = await db.prepare(`SELECT oi.*, p.cost_price FROM order_items oi JOIN orders o ON o.id=oi.order_id
     LEFT JOIN products p ON p.id=oi.product_id WHERE o.created_at>=? AND o.created_at<=? AND o.status<>'cancelled'`).all(from, to);
-  const cost = items.reduce((s, i) => s + (i.cost_price || 0) * i.qty, 0);
+  const costed = items.filter(i => num(i.cost_price) > 0);
+  const uncosted = items.filter(i => !(num(i.cost_price) > 0));
+  const cost = costed.reduce((s, i) => s + i.cost_price * i.qty, 0);
+  const costedRevenue = costed.reduce((s, i) => s + i.line_total, 0);
+  const approxProfit = costedRevenue - cost;
   const revenue = valid.reduce((s, o) => s + o.total, 0);
+  const spanMs = Math.max(86400e3, new Date(to).getTime() - new Date(from).getTime());
+  const prevTo = new Date(new Date(from).getTime() - 1000).toISOString();
+  const prevFrom = new Date(new Date(from).getTime() - spanMs).toISOString();
+  const prevOrders = (await db.prepare('SELECT * FROM orders WHERE created_at>=? AND created_at<=?').all(prevFrom, prevTo))
+    .filter(o => o.status !== 'cancelled');
+  const prevRevenue = prevOrders.reduce((sum, o) => sum + o.total, 0);
+  const hourMap = {}, dayMap = {};
+  for (const o of valid) {
+    const h = new Date(o.created_at).getUTCHours();
+    hourMap[h] = hourMap[h] || { hour: h, orders: 0, sales: 0 }; hourMap[h].orders++; hourMap[h].sales += o.total;
+    const d = new Date(o.created_at).getUTCDay();
+    dayMap[d] = dayMap[d] || { day: d, orders: 0, sales: 0 }; dayMap[d].orders++; dayMap[d].sales += o.total;
+  }
+  const couponAgg = await db.prepare(`SELECT COUNT(*) uses FROM coupon_usages WHERE created_at>=? AND created_at<=?`).get(from, to);
+  const pointsAgg = await db.prepare(`SELECT COALESCE(SUM(CASE WHEN points>0 THEN points ELSE 0 END),0) earned,
+    COALESCE(SUM(CASE WHEN points<0 THEN -points ELSE 0 END),0) redeemed FROM loyalty_transactions
+    WHERE created_at>=? AND created_at<=?`).get(from, to);
+  const referralAgg = await db.prepare(`SELECT COUNT(*) invited,
+    COALESCE(SUM(referral_rewarded),0) completed FROM users
+    WHERE referred_by<>'' AND created_at>=? AND created_at<=? AND deleted_at IS NULL`).get(from, to);
+  const referralPointsAgg = await db.prepare(`SELECT COALESCE(SUM(points),0) points FROM loyalty_transactions
+    WHERE reason LIKE '%إحالة%' AND created_at>=? AND created_at<=?`).get(from, to);
   const group = (arr, key) => { const m = {}; for (const x of arr) { const k = x[key] || '—'; m[k] = m[k] || { key: k, orders: 0, total: 0 }; m[k].orders++; m[k].total += x.total; } return Object.values(m); };
   const prodMap = {};
   for (const i of items) { prodMap[i.product_id] = prodMap[i.product_id] || { name_ar: i.name_ar, name_en: i.name_en, qty: 0, revenue: 0 }; prodMap[i.product_id].qty += i.qty; prodMap[i.product_id].revenue += i.line_total; }
@@ -1848,7 +2249,23 @@ R('GET', '/api/admin/reports', async (req, res, { query, send }) => {
       discounts: round2(valid.reduce((s, o) => s + o.discount + o.points_discount, 0)),
       delivery_fees: round2(valid.reduce((s, o) => s + o.delivery_fee, 0)),
       tax: round2(valid.reduce((s, o) => s + o.tax, 0)),
-      cost: round2(cost), profit: round2(revenue - cost) },
+      cost: round2(cost), profit: round2(approxProfit), approx_profit: round2(approxProfit),
+      costed_revenue: round2(costedRevenue),
+      margin_percent: costedRevenue > 0 ? round2(approxProfit / costedRevenue * 100) : 0,
+      costed_items: new Set(costed.map(i => i.product_id)).size,
+      uncosted_items: new Set(uncosted.map(i => i.product_id)).size,
+      uncosted_qty: uncosted.reduce((sum, i) => sum + i.qty, 0) },
+    compare: { from: prevFrom.slice(0, 10), to: prevTo.slice(0, 10),
+      revenue: round2(prevRevenue), orders: prevOrders.length,
+      revenue_change_percent: prevRevenue > 0 ? round2((revenue - prevRevenue) / prevRevenue * 100) : null,
+      orders_change_percent: prevOrders.length > 0 ? round2((valid.length - prevOrders.length) / prevOrders.length * 100) : null },
+    coupons: { uses: couponAgg.uses, discount_total: round2(valid.reduce((sum, o) => sum + o.discount, 0)) },
+    points: { earned: pointsAgg.earned, redeemed: pointsAgg.redeemed },
+    referrals: { invited: referralAgg.invited, completed: referralAgg.completed, points_granted: referralPointsAgg.points },
+    best_hours: Object.values(hourMap).sort((a, b) => b.orders - a.orders).slice(0, 5)
+      .map(x => ({ ...x, sales: round2(x.sales) })),
+    best_days: Object.values(dayMap).sort((a, b) => b.orders - a.orders)
+      .map(x => ({ ...x, sales: round2(x.sales) })),
     by_day: Object.values(byDay).sort((a, b) => a.date.localeCompare(b.date)),
     by_payment: group(valid, 'payment_method'), by_status: group(orders, 'status'), by_channel: group(valid, 'channel'),
     top_products: Object.values(prodMap).sort((a, b) => b.qty - a.qty).slice(0, 15),
@@ -1873,9 +2290,9 @@ R('GET', '/api/admin/export/:kind', async (req, res, { params, query }) => {
       .map(p => [p.name_ar, p.name_en, p.cat, p.price, p.compare_price || '', p.cost_price, p.is_available ? 'نعم' : 'لا', p.track_stock ? p.stock : '']);
     filename = 'products.csv';
   } else if (params.kind === 'customers') {
-    header = ['الاسم', 'البريد', 'الهاتف', 'النقاط', 'تاريخ التسجيل'];
-    rows = (await db.prepare(`SELECT u.* FROM users u JOIN user_roles ur ON ur.user_id=u.id JOIN roles r ON r.id=ur.role_id
-      WHERE r.slug='customer' AND u.deleted_at IS NULL`).all()).map(u => [u.name, u.email, u.phone, u.points, u.created_at]);
+    header = ['الاسم', 'البريد', 'الهاتف', 'النقاط', 'الطلبات', 'إجمالي الإنفاق', 'وسوم داخلية', 'تاريخ التسجيل'];
+    rows = (await customerRows(str(query.segment, 20)))
+      .map(u => [u.name, u.email, u.phone, u.points, u.orders_count, u.total_spent, u.tags || '', u.created_at]);
     filename = 'customers.csv';
   } else throw new ApiError(404, 'نوع تصدير غير معروف');
   const csv = '﻿' + [header, ...rows].map(r => r.map(csvEscape).join(',')).join('\n');
@@ -1917,6 +2334,12 @@ R('PUT', '/api/admin/settings', async (req, res, { body, send }) => {
     if ((k === 'open_time' || k === 'close_time') && parseClock(v) === null) bad('مواعيد العمل بصيغة ساعة:دقيقة مثل 11:00');
     if (k === 'daily_sales_goal' && !(num(v) >= 0)) bad('هدف المبيعات غير صالح');
     if (k === 'low_stock_threshold' && !(num(v) >= 0 && num(v) <= 10000)) bad('حد تنبيه المخزون غير صالح');
+    if (k === 'reservation_max_guests' && !(num(v) >= 1 && num(v) <= 200)) bad('أقصى عدد أفراد للحجز من 1 إلى 200');
+    if (k === 'referral_points' && !(num(v) >= 0 && num(v) <= 100000)) bad('نقاط الإحالة غير صالحة');
+    if (['late_new_minutes', 'late_confirmed_minutes', 'late_preparing_minutes'].includes(k) && !(num(v) >= 0 && num(v) <= 1440))
+      bad('حد تأخير الطلبات بالدقائق من 0 إلى 1440');
+    if (['reservations_enabled', 'catering_enabled'].includes(k) && ![0, 1, '0', '1', true, false].includes(v))
+      bad('قيمة التفعيل غير صالحة');
     await setSetting(k, typeof DEFAULT_SETTINGS[k] === 'number' ? num(v) : str(v, 4000));
   }
   await audit(actor.id, 'settings.update', 'settings', '', Object.keys(body.settings || {}).join(','), req.socket.remoteAddress);
@@ -1937,7 +2360,7 @@ R('GET', '/api/admin/notifications', async (req, res, { send }) => {
 const BACKUP_TABLES = ['settings', 'roles', 'permissions', 'role_permissions', 'users', 'user_roles', 'user_permissions',
   'categories', 'products', 'product_options', 'branches', 'delivery_zones', 'product_branches', 'addresses', 'favorites',
   'carts', 'coupons', 'coupon_usages', 'payment_methods', 'orders', 'order_items', 'order_history', 'payments', 'reviews',
-  'notifications', 'audit_logs', 'loyalty_transactions', 'files'];
+  'notifications', 'audit_logs', 'loyalty_transactions', 'files', 'reservations', 'catering_requests'];
 R('GET', '/api/admin/backup', async (req, res) => {
   const actor = await requirePerm(req, 'backup.manage');
   const tables = {};

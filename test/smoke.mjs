@@ -214,11 +214,50 @@ try {
     ['GET', '/api/admin/customers'], ['GET', '/api/admin/staff'],
     ['GET', '/api/admin/roles'], ['GET', '/api/admin/branches'],
     ['GET', '/api/admin/payments'], ['GET', '/api/admin/backup'],
-    ['GET', '/api/admin/audit'], ['GET', '/api/account/orders'],
+    ['GET', '/api/admin/audit'],
   ]) {
     r = await admin(method, url, method === 'GET' ? undefined : {});
     check('مسار محذوف ' + method + ' ' + url, r.status === 404, 'status=' + r.status);
   }
+
+  /* حساب العميل: إنشاء ودخول وطلب مرتبط وطلباتي والعنوان وإعادة الطلب */
+  const cust = client();
+  r = await cust('GET', '/api/account/me');
+  check('زائر بلا حساب', r.data.customer === null);
+  r = await cust('GET', '/api/account/orders');
+  check('طلباتي تتطلب دخول', r.status === 401);
+  r = await cust('POST', '/api/account/register', { name: 'سارة', identifier: '01098765432', password: '123' });
+  check('رفض كلمة مرور قصيرة', r.status === 400);
+  r = await cust('POST', '/api/account/register', { name: 'سارة محمد', identifier: '01098765432', password: 'sara-pass-1', address: 'المنصورة، حي الجامعة' });
+  check('إنشاء حساب عميل بالهاتف', r.status === 200 && r.data.customer.name === 'سارة محمد' && r.data.customer.address.includes('حي الجامعة'), JSON.stringify(r.data));
+  const dup = client();
+  r = await dup('POST', '/api/account/register', { name: 'سارة تانية', identifier: '01098765432', password: 'sara-pass-2' });
+  check('رفض هاتف مسجل من قبل', r.status === 400);
+  r = await cust('GET', '/api/account/me');
+  check('جلسة العميل باقية', r.data.customer.phone === '01098765432');
+  r = await cust('POST', '/api/orders', { items: [{ product_id: 'prod-old', qty: 1 }] });
+  check('طلب المسجل ببيانات حسابه دون إعادة كتابة', r.status === 200 && r.data.order.total === 225, JSON.stringify(r.data));
+  const custOrderId = r.data.order.id;
+  r = await cust('GET', '/api/account/orders');
+  check('طلباتي فيها الطلب المرتبط بالحساب', r.data.orders.some(o => o.id === custOrderId));
+  check('طلباتي لا تعرض طلبات غيري', !r.data.orders.some(o => o.id === 'order-old'));
+  r = await cust('PATCH', '/api/account/address', { address: 'المنصورة، شارع الجيش' });
+  check('حفظ العنوان في الحساب', r.data.customer.address.includes('شارع الجيش'));
+  r = await cust('POST', '/api/account/logout', {});
+  check('خروج العميل', r.status === 200);
+  r = await cust('GET', '/api/account/me');
+  check('بعد الخروج لا جلسة', r.data.customer === null);
+  r = await cust('POST', '/api/account/login', { identifier: '01098765432', password: 'wrong' });
+  check('رفض دخول عميل بكلمة غلط', r.status === 401);
+  r = await cust('POST', '/api/account/login', { identifier: '01098765432', password: 'sara-pass-1' });
+  check('دخول العميل من جديد', r.status === 200 && r.data.customer.name === 'سارة محمد');
+  r = await cust('GET', '/api/bootstrap');
+  check('bootstrap فيه العميل المسجل وحالة الفتح', r.data.customer.name === 'سارة محمد' && typeof r.data.restaurant.open_now === 'boolean');
+  check('وسوم الأصناف في bootstrap', 'is_featured' in r.data.products[0] && 'is_bestseller' in r.data.products[0]);
+  r = await admin('POST', '/api/auth/login', { identifier: 'admin@test.local', password: 'admin-pass-123' });
+  check('الأدمن يرجع بعد حساب العميل', r.status === 200);
+  r = await admin('GET', '/api/admin/orders');
+  check('طلب العميل المسجل ظاهر في الإدارة', r.data.orders.some(o => o.id === custOrderId && o.customer_name === 'سارة محمد'));
 
   const appJs = fs.readFileSync(path.join(root, 'public/app.js'), 'utf8');
   const indexHtml = fs.readFileSync(path.join(root, 'public/index.html'), 'utf8');
@@ -228,6 +267,17 @@ try {
   for (const word of ['كوبون', 'نقاط', 'حجز طاولة', 'مناسبات', 'إحالة', 'تقييمات', 'مفضلة', 'تقارير', 'إعدادات الموقع'])
     check('غياب «' + word + '» من الواجهة', !appJs.includes(word) && !indexHtml.includes(word));
   check('شاشة التحميل باقية', indexHtml.includes('boot-splash') && indexHtml.includes('جارٍ التحميل'));
+  const css = fs.readFileSync(path.join(root, 'public/styles.css'), 'utf8');
+  check('صفحة رئيسية بهيرو وأقسام ومميز وخطوات',
+    appJs.includes('hero-home') && appJs.includes('أقسام المنيو') && appJs.includes('أصناف مميزة') && appJs.includes('إزاي تطلب؟'));
+  check('هيدر فيه رئيسية ومنيو وسلة وحساب',
+    appJs.includes('الرئيسية') && appJs.includes('#/menu') && appJs.includes('#/cart') && appJs.includes('تسجيل الدخول'));
+  check('صفحة سلة وحساب ودخول وإعادة طلب',
+    appJs.includes('سلة الطلب') && appJs.includes('طلباتي') && appJs.includes('اطلب تاني') && appJs.includes('#/register'));
+  check('وضع ليلي كامل بلا وميض',
+    css.includes('html[data-theme="dark"]') && indexHtml.includes('wasaya_theme') && appJs.includes('data-theme-toggle'));
+  check('أنيميشن ظهور وصور وطيران للسلة واحترام تقليل الحركة',
+    css.includes('.reveal') && css.includes('kenburns') && appJs.includes('flyToCart') && css.includes('prefers-reduced-motion'));
 
   r = await admin('POST', '/api/auth/logout', {});
   check('خروج الإدارة', r.status === 200);

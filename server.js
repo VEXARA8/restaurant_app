@@ -116,6 +116,7 @@ CREATE INDEX IF NOT EXISTS idx_items_order ON order_items(order_id);
 `;
 async function initDb() {
   await db.exec(SCHEMA);
+  try { await db.exec("ALTER TABLE users ADD COLUMN address TEXT DEFAULT ''"); } catch { /* موجود */ }
   if (!await db.prepare("SELECT id FROM roles WHERE slug='super_admin'").get())
     await db.prepare('INSERT INTO roles(id,slug,name_ar,name_en,is_system,created_at) VALUES(?,?,?,?,1,?)')
       .run(uid(), 'super_admin', 'المشرف العام', 'Super Admin', now());
@@ -185,13 +186,18 @@ function readBody(req) {
 }
 class ApiError extends Error { constructor(status, msg) { super(msg); this.status = status; } }
 const bad = m => { throw new ApiError(400, m); };
-async function sessionUser(req) {
+async function currentUser(req) {
   const token = parseCookies(req).sid;
   if (!token) return null;
   const s = await db.prepare('SELECT * FROM sessions WHERE token_hash=?').get(sha(token));
   if (!s || s.expires_at < now()) return null;
   const u = await db.prepare('SELECT * FROM users WHERE id=? AND deleted_at IS NULL').get(s.user_id);
-  if (!u || !u.is_active || !await isAdmin(u.id)) return null;
+  if (!u || !u.is_active) return null;
+  return u;
+}
+async function sessionUser(req) {
+  const u = await currentUser(req);
+  if (!u || !await isAdmin(u.id)) return null;
   return u;
 }
 const cookieSecure = req => process.env.COOKIE_SECURE === '1' || req.headers['x-forwarded-proto'] === 'https';
@@ -222,6 +228,13 @@ async function requireAdmin(req) {
   return u;
 }
 const publicAdmin = u => u ? { id: u.id, name: u.name, email: u.email, phone: u.phone } : null;
+const publicCustomer = u => u ? { id: u.id, name: u.name, email: u.email || '', phone: u.phone || '', address: u.address || '' } : null;
+function openNow() {
+  try {
+    const h = Number(new Intl.DateTimeFormat('en-GB', { hour: 'numeric', hour12: false, timeZone: 'Africa/Cairo' }).format(new Date()));
+    return h >= 11 && h < 24;
+  } catch { return true; }
+}
 
 /* ---------------- المنيو ---------------- */
 async function productRow(p) {
@@ -230,6 +243,7 @@ async function productRow(p) {
   return {
     id: p.id, category_id: p.category_id, name: p.name_ar, desc: p.desc_ar || '',
     price: round2(p.price), image: p.image || '', is_available: !!p.is_available,
+    is_featured: !!p.is_featured, is_bestseller: !!p.is_bestseller, is_new: !!p.is_new,
     sort: p.sort || 0, options: options.map(o => ({ ...o, price_delta: round2(o.price_delta), is_default: !!o.is_default })),
   };
 }
@@ -358,8 +372,9 @@ R('GET', '/api/bootstrap', async (req, res, { send }) => {
   ensureCsrfCookie(req, res);
   send({
     needs_setup: await needsSetup(),
-    restaurant: { ...RESTAURANT },
+    restaurant: { ...RESTAURANT, open_now: openNow() },
     admin: publicAdmin(await sessionUser(req)),
+    customer: publicCustomer(await currentUser(req)),
     ...(await menuData(false)),
   });
 });
@@ -409,10 +424,73 @@ R('POST', '/api/auth/logout', async (req, res, { send }) => {
 });
 R('GET', '/api/auth/me', async (req, res, { send }) => send({ admin: publicAdmin(await sessionUser(req)) }));
 
+/* حساب العميل: تسجيل ودخول وطلباتي والعنوان المحفوظ فقط. */
+R('POST', '/api/account/register', async (req, res, { body, send }) => {
+  if (!rateLimit('register:' + req.socket.remoteAddress, 10, 3600e3))
+    throw new ApiError(429, 'محاولات كتير، استنى شوية وحاول تاني');
+  const name = str(body.name, 120);
+  const ident = str(body.identifier || body.email || body.phone, 160);
+  const email = validEmail(ident) ? ident.toLowerCase() : '';
+  const phone = email ? cleanPhone(body.phone) : cleanPhone(ident);
+  if (!name) bad('اكتب اسمك');
+  if (!email && phone.replace(/\D/g, '').length < 10) bad('اكتب رقم هاتف أو بريدًا صحيحًا');
+  if (String(body.password || '').length < 6) bad('كلمة المرور 6 أحرف على الأقل');
+  if (email && await db.prepare('SELECT 1 FROM users WHERE LOWER(email)=?').get(email)) bad('هذا البريد مسجل من قبل، سجّل دخول');
+  if (phone && await db.prepare('SELECT 1 FROM users WHERE phone=?').get(phone)) bad('رقم الهاتف مسجل من قبل، سجّل دخول');
+  const id = uid();
+  await db.prepare('INSERT INTO users(id,name,email,phone,address,password_hash,created_at) VALUES(?,?,?,?,?,?,?)')
+    .run(id, name, email || null, phone || null, str(body.address, 500), await hashPassword(body.password), now());
+  await createSession(res, id, req);
+  send({ ok: true, customer: publicCustomer(await db.prepare('SELECT * FROM users WHERE id=?').get(id)) });
+});
+R('POST', '/api/account/login', async (req, res, { body, send }) => {
+  if (!rateLimit('customer-login:' + req.socket.remoteAddress, 15, 15 * 60e3))
+    throw new ApiError(429, 'محاولات كتير، استنى شوية وحاول تاني');
+  const ident = str(body.identifier || body.email || body.phone, 160).toLowerCase();
+  const u = await db.prepare('SELECT * FROM users WHERE (LOWER(email)=? OR phone=?) AND deleted_at IS NULL')
+    .get(ident, cleanPhone(ident));
+  if (!u || !u.is_active || !await verifyPassword(body.password || '', u.password_hash))
+    throw new ApiError(401, 'بيانات الدخول غير صحيحة');
+  await db.prepare('UPDATE users SET last_login_at=? WHERE id=?').run(now(), u.id);
+  await createSession(res, u.id, req);
+  send({ ok: true, customer: publicCustomer(u), admin: await isAdmin(u.id) ? publicAdmin(u) : null });
+});
+R('POST', '/api/account/logout', async (req, res, { send }) => {
+  const token = parseCookies(req).sid;
+  if (token) await db.prepare('DELETE FROM sessions WHERE token_hash=?').run(sha(token));
+  res.setHeader('Set-Cookie', 'sid=; HttpOnly; Path=/; Max-Age=0; SameSite=Lax');
+  send({ ok: true });
+});
+R('GET', '/api/account/me', async (req, res, { send }) => {
+  const u = await currentUser(req);
+  send({ customer: publicCustomer(u), admin: u && await isAdmin(u.id) ? publicAdmin(u) : null });
+});
+R('PATCH', '/api/account/address', async (req, res, { body, send }) => {
+  const u = await currentUser(req);
+  if (!u) throw new ApiError(401, 'سجّل دخول أولًا');
+  const name = str(body.name ?? u.name, 120) || u.name;
+  const phone = body.phone === undefined ? u.phone : cleanPhone(body.phone);
+  if (phone && phone.replace(/\D/g, '').length < 10) bad('اكتب رقم هاتف صحيح');
+  if (phone && phone !== u.phone && await db.prepare('SELECT 1 FROM users WHERE phone=? AND id<>?').get(phone, u.id))
+    bad('رقم الهاتف مستخدم في حساب تاني');
+  await db.prepare('UPDATE users SET name=?,phone=?,address=? WHERE id=?')
+    .run(name, phone || null, str(body.address ?? u.address, 500), u.id);
+  send({ ok: true, customer: publicCustomer(await db.prepare('SELECT * FROM users WHERE id=?').get(u.id)) });
+});
+R('GET', '/api/account/orders', async (req, res, { send }) => {
+  const u = await currentUser(req);
+  if (!u) throw new ApiError(401, 'سجّل دخول أولًا');
+  const rows = await db.prepare('SELECT * FROM orders WHERE user_id=? ORDER BY created_at DESC LIMIT 50').all(u.id);
+  send({ orders: await Promise.all(rows.map(orderRow)) });
+});
+
 R('POST', '/api/orders', async (req, res, { body, send }) => {
   if (!rateLimit('order:' + req.socket.remoteAddress, 20, 3600e3))
     throw new ApiError(429, 'طلبات كتير في وقت قصير، استنى شوية');
-  const name = str(body.customer_name, 120), phone = cleanPhone(body.phone), address = str(body.address, 500);
+  const me = await currentUser(req);
+  const name = str(body.customer_name, 120) || (me ? me.name : '');
+  const phone = cleanPhone(body.phone) || (me ? cleanPhone(me.phone) : '');
+  const address = str(body.address, 500) || (me ? str(me.address, 500) : '');
   if (!name) bad('اكتب اسمك');
   if (phone.replace(/\D/g, '').length < 10) bad('اكتب رقم هاتف صحيح');
   if (!address) bad('اكتب عنوان التوصيل');
@@ -429,10 +507,10 @@ R('POST', '/api/orders', async (req, res, { body, send }) => {
     subtotal, delivery_fee: deliveryFee, total,
   };
   await withTx(async () => {
-    await db.prepare(`INSERT INTO orders(id,code,invoice_no,customer_name,phone,fulfillment,address,channel,status,
+    await db.prepare(`INSERT INTO orders(id,code,invoice_no,user_id,customer_name,phone,fulfillment,address,channel,status,
       payment_method,payment_status,subtotal,discount,delivery_fee,tax,payment_fee,total,notes,created_at,updated_at)
-      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
-      .run(id, code, 'INV-' + stamp + '-' + code.slice(-4), name, phone, 'delivery', address, 'whatsapp', 'new',
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+      .run(id, code, 'INV-' + stamp + '-' + code.slice(-4), me ? me.id : null, name, phone, 'delivery', address, 'whatsapp', 'new',
         'whatsapp', 'unpaid', subtotal, 0, deliveryFee, 0, 0, total, order.notes, now(), now());
     const ins = db.prepare(`INSERT INTO order_items(id,order_id,product_id,name_ar,name_en,unit_price,qty,options,removed,notes,line_total)
       VALUES(?,?,?,?,?,?,?,?,?,?,?)`);
@@ -441,6 +519,8 @@ R('POST', '/api/orders', async (req, res, { body, send }) => {
     await db.prepare('INSERT INTO order_history(id,order_id,status,note,actor_id,created_at) VALUES(?,?,?,?,?,?)')
       .run(uid(), id, 'new', 'طلب من الموقع، بانتظار تأكيد المحل على واتساب', '', now());
   });
+  if (me && address && address !== me.address)
+    await db.prepare('UPDATE users SET address=? WHERE id=?').run(address, me.id).catch(() => {});
   send({
     ok: true,
     order: { id, code, subtotal, delivery_fee: deliveryFee, total, status: 'new', status_ar: 'جديد' },
@@ -646,7 +726,7 @@ const server = http.createServer(async (req, res) => {
         const m = pathname.match(r.rx);
         if (!m) continue;
         const params = {}; r.keys.forEach((k, i) => params[k] = decodeURIComponent(m[i + 1]));
-        if (req.method !== 'GET' && !pathname.startsWith('/api/auth/') && pathname !== '/api/setup') checkCsrf(req);
+        if (req.method !== 'GET' && !pathname.startsWith('/api/auth/') && pathname !== '/api/setup' && pathname !== '/api/account/login' && pathname !== '/api/account/register') checkCsrf(req);
         await r.handler(req, res, { body, query, params, send });
         return;
       }

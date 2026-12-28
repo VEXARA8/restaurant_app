@@ -103,10 +103,14 @@ try {
 
   let r = await guest('GET', '/api/bootstrap');
   check('لا حاجة لإعداد أول مع أدمن موجود', r.data.needs_setup === false, JSON.stringify(r.data).slice(0, 200));
-  check('ثوابت المحل من الكود', r.data.restaurant.name === 'وصايه' &&
-    r.data.restaurant.whatsapp === '01024941694' && r.data.restaurant.deliveryFee === 25);
-  check('لا إعدادات ولا فروع ولا دفع في bootstrap',
-    !('settings' in r.data) && !('branches' in r.data) && !('payment_methods' in r.data));
+  check('أرقام Slice نفسها في الثوابت والواتساب والدفع', r.data.restaurant.name === 'وصايه' &&
+    JSON.stringify(r.data.restaurant.phones) === JSON.stringify(['01277778945', '01065115615']) &&
+    r.data.restaurant.phone === '01277778945' && r.data.restaurant.whatsapp === '01277778945' &&
+    r.data.restaurant.paymentNumber === '01277778945' && r.data.restaurant.deliveryFee === 25 &&
+    !!r.data.restaurant.etaMinutes);
+  check('لا إعدادات ولا فروع في bootstrap وطرق الدفع معروضة',
+    !('settings' in r.data) && !('branches' in r.data) &&
+    r.data.payment_methods.map(m => m.id).join(',') === 'cash,vodafone_cash,instapay,wallet');
   check('منيو Slice استبدل التجريبي: 8 أقسام و42 صنفًا', r.data.categories.length === 8 && r.data.products.length === 42,
     r.data.categories.length + '/' + r.data.products.length);
   check('الصنف والقسم التجريبيان اختفيا', !r.data.products.some(p => p.id === 'prod-old') && !r.data.categories.some(c => c.id === 'cat-old'));
@@ -145,10 +149,11 @@ try {
   check('السعر محسوب خادميًا لا من العميل', r.data.order.subtotal === 320 && r.data.order.delivery_fee === 25 && r.data.order.total === 345);
   const wa = new URL(r.data.whatsapp_url);
   const waText = wa.searchParams.get('text') || '';
-  check('رابط واتساب على رقم المحل بصيغة دولية', wa.hostname === 'wa.me' && wa.pathname === '/201024941694');
+  check('رابط واتساب على رقم Slice الأول بصيغة دولية', wa.hostname === 'wa.me' && wa.pathname === '/201277778945');
   check('رسالة واتساب فيها الرقم والأصناف والإجمالي والبيانات',
     waText.includes(r.data.order.code) && waText.includes('مارجريتا × 2') && waText.includes('موتزاريلا') &&
-    waText.includes('345') && waText.includes('أحمد محمد') && waText.includes('شارع الجمهورية') && waText.includes('اتصل قبل الوصول'));
+    waText.includes('345') && waText.includes('أحمد محمد') && waText.includes('شارع الجمهورية') &&
+    waText.includes('اتصل قبل الوصول') && waText.includes('طريقة الدفع: كاش عند الاستلام'));
   const newOrderId = r.data.order.id;
 
   r = await guest('GET', '/api/admin/orders');
@@ -229,7 +234,7 @@ try {
     ['GET', '/api/admin/settings'], ['PUT', '/api/admin/settings'],
     ['POST', '/api/auth/register'], ['GET', '/api/coupons/public'],
     ['POST', '/api/reservations'], ['POST', '/api/catering'],
-    ['GET', '/api/orders/track'], ['GET', '/api/reviews'],
+    ['GET', '/api/reviews'],
     ['GET', '/api/admin/dashboard'], ['GET', '/api/admin/reports'],
     ['GET', '/api/admin/staff'],
     ['GET', '/api/admin/roles'], ['GET', '/api/admin/branches'],
@@ -314,6 +319,124 @@ try {
   r = await admin('GET', '/api/admin/search');
   check('بحث عام فارغ بلا نتائج', r.data.orders.length === 0 && r.data.products.length === 0);
 
+  /* دفع وعناوين متعددة ومفضلة وتتبع وبحث أذكى */
+  r = await guest('GET', '/api/search/suggest?q=' + encodeURIComponent('مارج'));
+  check('اقتراحات بحث فورية', r.data.products.some(x => x.id === 'slice-margherita' && x.category));
+  r = await guest('GET', '/api/products?sort=price_asc');
+  check('ترتيب بالسعر من الأقل', r.data.products[0].price <= r.data.products[1].price);
+  r = await guest('GET', '/api/products?flag=featured');
+  check('فلتر المميز', r.data.products.length >= 4 && r.data.products.every(x => x.is_featured));
+  r = await guest('GET', '/api/products?sort=popular');
+  check('ترتيب الأكثر طلبًا من الطلبات الحقيقية', r.data.products[0].id === 'slice-margherita' &&
+    r.data.products[0].orders_count === 3);
+  r = await guest('POST', '/api/cart/suggestions', { product_ids: ['slice-margherita'] });
+  check('اقتراحات إكمال سلة حقيقية بلا تكرار صنف السلة',
+    r.data.products.length === 4 && !r.data.products.some(x => x.id === 'slice-margherita') &&
+    r.data.products.some(x => x.id === 'slice-fries'));
+  r = await guest('POST', '/api/orders', {
+    customer_name: 'أحمد', phone: '01012345678', address: 'المنصورة', payment_method: 'card',
+    items: [{ product_id: 'slice-fries', qty: 1 }],
+  });
+  check('رفض طريقة دفع غير موجودة', r.status === 400);
+  r = await guest('POST', '/api/orders', {
+    customer_name: 'أحمد محمد', phone: '01012345678', address: 'المنصورة، شارع الجمهورية',
+    payment_method: 'vodafone_cash', payment_reference: '0101****78',
+    items: [{ product_id: 'slice-fries', qty: 1 }],
+  });
+  check('طلب فودافون كاش بانتظار تأكيد التحويل', r.status === 200 &&
+    r.data.order.payment_method === 'vodafone_cash' &&
+    r.data.order.payment_status === 'awaiting_transfer' &&
+    r.data.order.payment_status_ar === 'بانتظار تأكيد التحويل', JSON.stringify(r.data));
+  const payOrderId = r.data.order.id, payOrderCode = r.data.order.code;
+  const payWaText = new URL(r.data.whatsapp_url).searchParams.get('text') || '';
+  check('رسالة واتساب فيها الدفع ورقم التحويل والمرجع',
+    payWaText.includes('طريقة الدفع: فودافون كاش') && payWaText.includes('01277778945') &&
+    payWaText.includes('0101****78') && payWaText.includes('صورة التحويل'));
+  r = await guest('POST', '/api/orders/track', { code: payOrderCode, phone: '01099999999' });
+  check('تتبع بهاتف غلط مرفوض', r.status === 404);
+  r = await guest('POST', '/api/orders/track', { code: payOrderCode.toLowerCase(), phone: '01012345678' });
+  check('تتبع الزائر برقم الطلب والهاتف', r.status === 200 && r.data.order.code === payOrderCode &&
+    r.data.order.payment_method_ar === 'فودافون كاش' && r.data.history.length >= 1);
+  r = await admin('GET', '/api/admin/orders?payment_status=awaiting_transfer');
+  check('فلترة الإدارة بانتظار تأكيد التحويل', r.data.orders.some(o => o.id === payOrderId));
+  r = await admin('GET', '/api/admin/overview');
+  check('تقرير طرق الدفع في النظرة العامة',
+    r.data.awaiting_payment === 1 &&
+    r.data.payment_report.find(m => m.id === 'vodafone_cash').awaiting === 1 &&
+    r.data.payment_report.find(m => m.id === 'cash').orders >= 2,
+    JSON.stringify(r.data.payment_report));
+  r = await admin('PATCH', '/api/admin/orders/' + payOrderId, { payment_confirmed: true });
+  check('الأدمن يؤكد الدفع', r.data.order.payment_status === 'confirmed' &&
+    r.data.order.payment_status_ar === 'تم تأكيد الدفع');
+  r = await admin('PATCH', '/api/admin/orders/' + payOrderId, { payment_status: 'bogus' });
+  check('رفض حالة دفع غير صحيحة', r.status === 400);
+
+  r = await cust('GET', '/api/account/addresses');
+  check('عنوان الحساب القديم بقى عنوانًا افتراضيًا', r.data.addresses.length === 1 &&
+    r.data.addresses[0].is_default && r.data.addresses[0].text.includes('شارع الجيش'));
+  r = await cust('POST', '/api/account/addresses', {
+    label: 'الشغل', city: 'المنصورة', area: 'حي الجامعة', street: 'شارع جيهان، برج النور، دور 3',
+    landmark: 'جنب بوابة الجامعة', alt_phone: '01055555555',
+  });
+  check('إضافة عنوان تاني', r.status === 200 && r.data.addresses.length === 2 &&
+    r.data.address.text.includes('برج النور'), JSON.stringify(r.data));
+  const workAddressId = r.data.address.id;
+  r = await cust('POST', '/api/account/addresses/' + workAddressId + '/default', {});
+  check('تعيين عنوان افتراضي', r.data.addresses.find(a => a.id === workAddressId).is_default &&
+    r.data.addresses.filter(a => a.is_default).length === 1);
+  r = await cust('PATCH', '/api/account/addresses/' + workAddressId, { landmark: 'أمام مكتبة الجامعة' });
+  check('تعديل عنوان', r.data.addresses.find(a => a.id === workAddressId).landmark.includes('مكتبة'));
+  const other = client();
+  r = await other('POST', '/api/account/register', { name: 'منى', identifier: '01077777777', password: 'mona-pass-1' });
+  check('حساب عميل تاني للعزل', r.status === 200);
+  r = await other('GET', '/api/account/addresses');
+  check('عناوين غيري لا تظهر لي', r.data.addresses.length === 0);
+  r = await other('PATCH', '/api/account/addresses/' + workAddressId, { label: 'سرقة' });
+  check('منع تعديل عنوان غيري', r.status === 404);
+  r = await other('POST', '/api/orders', {
+    address_id: workAddressId, items: [{ product_id: 'slice-fries', qty: 1 }],
+  });
+  check('منع الطلب بعنوان غيري', r.status === 400);
+  r = await cust('POST', '/api/orders', {
+    address_id: workAddressId, payment_method: 'instapay', payment_reference: 'INSTA-9',
+    items: [{ product_id: 'slice-fries', qty: 2 }],
+  });
+  check('طلب بعنوان محفوظ وإنستاباي', r.status === 200 && r.data.order.total === 95 &&
+    r.data.order.payment_method_ar === 'إنستاباي', JSON.stringify(r.data));
+  r = await cust('POST', '/api/orders', {
+    save_address: true,
+    new_address: { label: 'بيت ماما', city: 'المنصورة', area: 'توريل', street: 'شارع المدارس' },
+    address: 'المنصورة، توريل، شارع المدارس',
+    items: [{ product_id: 'slice-fries', qty: 1 }],
+  });
+  check('طلب بعنوان جديد محفوظ في الحساب', r.status === 200);
+  r = await cust('GET', '/api/account/addresses');
+  check('العنوان الجديد اتحفظ فعلًا', r.data.addresses.length === 3 &&
+    r.data.addresses.some(a => a.label === 'بيت ماما'));
+  const mamaAddressId = r.data.addresses.find(a => a.label === 'بيت ماما').id;
+  r = await cust('DELETE', '/api/account/addresses/' + mamaAddressId);
+  check('حذف عنوان', r.data.addresses.length === 2);
+  r = await cust('PATCH', '/api/account/profile', { name: 'سارة محمد علي', email: 'sara@test.local' });
+  check('تعديل بيانات الحساب والبريد', r.data.customer.name === 'سارة محمد علي' &&
+    r.data.customer.email === 'sara@test.local');
+  r = await other('PATCH', '/api/account/profile', { email: 'sara@test.local' });
+  check('منع بريد مستخدم في حساب تاني', r.status === 400);
+
+  r = await guest('POST', '/api/account/favorites', { product_id: 'slice-pepperoni' });
+  check('المفضلة تتطلب دخول', r.status === 401);
+  r = await cust('POST', '/api/account/favorites', { product_id: 'slice-pepperoni' });
+  check('إضافة للمفضلة', r.data.favorite === true && r.data.favorites.includes('slice-pepperoni'));
+  r = await cust('GET', '/api/account/favorites');
+  check('قائمة المفضلة فيها الصنف', r.data.products.some(x => x.id === 'slice-pepperoni'));
+  r = await other('GET', '/api/account/favorites');
+  check('مفضلة غيري معزولة', r.data.favorites.length === 0);
+  r = await cust('POST', '/api/account/favorites', { product_id: 'slice-pepperoni' });
+  check('إزالة من المفضلة بنفس الزر', r.data.favorite === false);
+  r = await cust('GET', '/api/account/orders');
+  check('طلباتي فيها طريقة وحالة الدفع', r.data.orders.some(o =>
+    o.payment_method === 'instapay' && o.payment_status === 'awaiting_transfer'));
+
+
   const appJs = fs.readFileSync(path.join(root, 'public/app.js'), 'utf8');
   const indexHtml = fs.readFileSync(path.join(root, 'public/index.html'), 'utf8');
   check('واجهة العميل فيها طلب واتساب', appJs.includes('اطلب على واتساب'));
@@ -329,7 +452,7 @@ try {
     appJs.includes('data-quick-status') && appJs.includes('data-copy-order') &&
     appJs.includes('data-print-order') && appJs.includes('data-quick-price') &&
     appJs.includes('data-copy-product') && appJs.includes('ofrom'));
-  for (const word of ['كوبون', 'نقاط', 'حجز طاولة', 'مناسبات', 'إحالة', 'تقييمات', 'مفضلة', 'تقارير', 'إعدادات الموقع'])
+  for (const word of ['كوبون', 'نقاط', 'حجز طاولة', 'مناسبات', 'إحالة', 'تقييمات', 'تقارير', 'إعدادات الموقع'])
     check('غياب «' + word + '» من الواجهة', !appJs.includes(word) && !indexHtml.includes(word));
   check('شاشة التحميل باقية', indexHtml.includes('boot-splash') && indexHtml.includes('جارٍ التحميل'));
   const css = fs.readFileSync(path.join(root, 'public/styles.css'), 'utf8');
@@ -349,19 +472,52 @@ try {
     !appJs.includes('data-builder') && !css.includes('.float-ing') &&
     !css.includes('.pizza-layer') && !css.includes('.piece-') &&
     !css.includes('.pizza-builder') && !css.includes('.extra-chip'));
-  check('هيرو واقعي: صورة حقيقية وبخار خفيف وبطاقة طلب',
-    appJs.includes('hero-photo') && appJs.includes('hero-photo-img') &&
-    appJs.includes('steam-path') && appJs.includes('بيتزا سخنة وطعم يجنن') &&
-    css.includes('.hero-photo') && css.includes('heroKenBurns'));
+  check('هيرو بخلفية كاملة: الصورة خلفية لا مربع، والكلام كبير فوقها',
+    appJs.includes('hero-bg') && appJs.includes('hero-bg-img') &&
+    appJs.includes('hero-bg-shade') && appJs.includes('steam-path') &&
+    appJs.includes('بيتزا سخنة وطعم يجنن') &&
+    !appJs.includes('hero-photo') && !css.includes('.hero-photo') &&
+    !css.includes('.hero-media') &&
+    css.includes('.hero-bg{position:absolute;inset:-3%') &&
+    css.includes('object-fit:cover') && css.includes('heroKenBurns') &&
+    css.includes('.hero-title{font-size:clamp(44px,8.5vw,82px)'));
   check('طلب عادي من الهيرو: بطاقات مميزة تفتح تفاصيل الصنف',
     appJs.includes('heroQuickHtml') && appJs.includes('اطلب على طول') &&
     appJs.includes('quick-card') && appJs.includes('data-open-product') &&
     appJs.includes('data-add') && appJs.includes('openProduct') &&
     css.includes('.hero-order') && css.includes('.quick-card'));
+  check('خط مخصوص مميز: Changa للعناوين والهيرو وReadex Pro للنصوص',
+    indexHtml.includes('family=Changa:wght@600;700;800') &&
+    indexHtml.includes('family=Readex+Pro:wght@400;500;600;700') &&
+    indexHtml.includes('display=swap') &&
+    css.includes('--font-display:"Changa"') && css.includes('--font-body:"Readex Pro"') &&
+    css.includes('h1,h2,h3{font-family:var(--font-display)') &&
+    css.includes('.hero-title{font-weight:800') &&
+    css.includes('font-variant-numeric:tabular-nums') &&
+    !css.includes('Cairo') && !indexHtml.includes('Cairo'));
   check('حركة هيرو سلسة: عمق خفيف وتمرير وأزرار مغناطيسية',
     appJs.includes('bindHeroMotion') && appJs.includes('--hero-scroll') &&
-    appJs.includes('magnetic') && css.includes('.hero-aurora') &&
+    appJs.includes('magnetic') && css.includes('.hero-bg') &&
     css.includes('cubic-bezier(.22,1,.36,1)'));
+  check('أرقام Slice في الواجهة والقديم غايب',
+    appJs.includes('shopPhones') && appJs.includes('phoneLinks') &&
+    !appJs.includes('01024941694') && !indexHtml.includes('01024941694'));
+  check('طرق دفع ونسخ رقم وتحويل في السلة',
+    appJs.includes('فودافون كاش') && appJs.includes('إنستاباي') &&
+    appJs.includes('كاش عند الاستلام') && appJs.includes('copy-pay-number') &&
+    appJs.includes('صورة التحويل') && appJs.includes('payment_reference'));
+  check('حساب بعناوين متعددة ومفضلة وبيانات وطلبات',
+    appJs.includes('عناويني') && appJs.includes('عنوان جديد') &&
+    appJs.includes('خلّيه الافتراضي') && appJs.includes('مفضلتي') &&
+    appJs.includes('بياناتي') && appJs.includes('data-account-tab'));
+  check('تتبع طلب وبحث أذكى وفلاتر وترتيب ومشاركة واقتراحات سلة',
+    appJs.includes('تتبع طلبك') && appJs.includes('trackStepsHtml') &&
+    appJs.includes('search-suggest') && appJs.includes('الأكثر طلبًا') &&
+    appJs.includes('menu-sort') && appJs.includes('shareProduct') &&
+    appJs.includes('كمّل طلبك') && appJs.includes('التوصيل المتوقع'));
+  check('إدارة: تقرير دفع وتأكيد تحويل وفلتر دفع',
+    appJs.includes('طرق الدفع') && appJs.includes('data-confirm-payment') &&
+    appJs.includes('تأكيد الدفع') && appJs.includes('opaymethod'));
   check('تأثيرات خفيفة: ضوء بطاقات ونص لامع وشريط متحرك وبنتو وعدّاد وشريط سفلي',
     css.includes('.spotlight') && css.includes('.shiny-text') && css.includes('.marquee') &&
     css.includes('.bento') && css.includes('.dock') && css.includes('.glow-border') &&

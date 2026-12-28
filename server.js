@@ -11,11 +11,27 @@ const { AsyncLocalStorage } = require('node:async_hooks');
 /* ثوابت المطعم — يعدلها المبرمج في الكود، ولا توجد صفحة إعدادات. */
 const RESTAURANT = {
   name: 'وصايه',
-  phone: '01024941694',
-  whatsapp: '01024941694',
+  phones: ['01277778945', '01065115615'],
+  phone: '01277778945',
+  whatsapp: '01277778945',
+  paymentNumber: '01277778945',
   hours: 'يوميًا من 11 صباحًا حتى 12 منتصف الليل',
   currency: 'ج.م',
   deliveryFee: 25,
+  etaMinutes: '30–45 دقيقة',
+};
+const PAYMENT_METHODS = {
+  cash: { label: 'كاش عند الاستلام', electronic: false },
+  vodafone_cash: { label: 'فودافون كاش', electronic: true },
+  instapay: { label: 'إنستاباي', electronic: true },
+  wallet: { label: 'محفظة إلكترونية / تحويل على الرقم', electronic: true },
+};
+const PAYMENT_STATUS_AR = {
+  on_delivery: 'الدفع عند الاستلام',
+  awaiting_transfer: 'بانتظار تأكيد التحويل',
+  confirmed: 'تم تأكيد الدفع',
+  unpaid: 'لسه ما اتدفعش',
+  paid: 'تم تأكيد الدفع',
 };
 
 const ROOT = typeof __dirname !== 'undefined' ? __dirname : '/';
@@ -110,6 +126,12 @@ CREATE TABLE IF NOT EXISTS order_items(id TEXT PRIMARY KEY, order_id TEXT, produ
   unit_price REAL, qty INTEGER, options TEXT DEFAULT '[]', removed TEXT DEFAULT '', notes TEXT DEFAULT '', line_total REAL);
 CREATE TABLE IF NOT EXISTS order_history(id TEXT PRIMARY KEY, order_id TEXT, status TEXT, note TEXT DEFAULT '', actor_id TEXT DEFAULT '', created_at TEXT);
 CREATE TABLE IF NOT EXISTS files(id TEXT PRIMARY KEY, kind TEXT, name TEXT UNIQUE, mime TEXT, data TEXT, created_at TEXT);
+CREATE TABLE IF NOT EXISTS addresses(id TEXT PRIMARY KEY, user_id TEXT, label TEXT DEFAULT 'البيت', city TEXT DEFAULT '',
+  area TEXT DEFAULT '', street TEXT DEFAULT '', landmark TEXT DEFAULT '', alt_phone TEXT DEFAULT '',
+  is_default INTEGER DEFAULT 0, created_at TEXT, updated_at TEXT);
+CREATE TABLE IF NOT EXISTS favorites(user_id TEXT, product_id TEXT, created_at TEXT, PRIMARY KEY(user_id, product_id));
+CREATE INDEX IF NOT EXISTS idx_addresses_user ON addresses(user_id, is_default);
+CREATE INDEX IF NOT EXISTS idx_favorites_user ON favorites(user_id);
 CREATE INDEX IF NOT EXISTS idx_orders_status ON orders(status, created_at);
 CREATE INDEX IF NOT EXISTS idx_products_cat ON products(category_id, sort);
 CREATE INDEX IF NOT EXISTS idx_items_order ON order_items(order_id);
@@ -118,6 +140,8 @@ CREATE TABLE IF NOT EXISTS app_meta(key TEXT PRIMARY KEY, value TEXT);
 async function initDb() {
   await db.exec(SCHEMA);
   try { await db.exec("ALTER TABLE users ADD COLUMN address TEXT DEFAULT ''"); } catch { /* موجود */ }
+  try { await db.exec("ALTER TABLE orders ADD COLUMN payment_reference TEXT DEFAULT ''"); } catch { /* موجود */ }
+  try { await db.exec("ALTER TABLE orders ADD COLUMN address_id TEXT"); } catch { /* موجود */ }
   if (!await db.prepare("SELECT id FROM roles WHERE slug='super_admin'").get())
     await db.prepare('INSERT INTO roles(id,slug,name_ar,name_en,is_system,created_at) VALUES(?,?,?,?,1,?)')
       .run(uid(), 'super_admin', 'المشرف العام', 'Super Admin', now());
@@ -239,14 +263,14 @@ function openNow() {
 }
 
 /* ---------------- المنيو ---------------- */
-async function productRow(p) {
+async function productRow(p, orderCounts) {
   const options = await db.prepare(
     'SELECT id,kind,name_ar,price_delta,is_default,sort FROM product_options WHERE product_id=? ORDER BY kind,sort').all(p.id);
   return {
     id: p.id, category_id: p.category_id, name: p.name_ar, name_en: p.name_en || '', desc: p.desc_ar || '',
     price: round2(p.price), image: p.image || '', is_available: !!p.is_available,
     is_featured: !!p.is_featured, is_bestseller: !!p.is_bestseller, is_new: !!p.is_new,
-    sort: p.sort || 0, options: options.map(o => ({ ...o, price_delta: round2(o.price_delta), is_default: !!o.is_default })),
+    sort: p.sort || 0, orders_count: orderCounts ? (orderCounts.get(p.id) || 0) : 0, options: options.map(o => ({ ...o, price_delta: round2(o.price_delta), is_default: !!o.is_default })),
   };
 }
 async function menuData(adminView = false) {
@@ -255,9 +279,13 @@ async function menuData(adminView = false) {
   const prods = await db.prepare(
     'SELECT p.* FROM products p JOIN categories c ON c.id=p.category_id' +
     (adminView ? '' : ' WHERE p.is_available=1 AND c.is_active=1') + ' ORDER BY p.sort,p.name_ar').all();
+  const countRows = await db.prepare(
+    `SELECT i.product_id, SUM(i.qty) c FROM order_items i JOIN orders o ON o.id=i.order_id
+     WHERE o.status<>'cancelled' GROUP BY i.product_id`).all().catch(() => []);
+  const orderCounts = new Map(countRows.map(r => [r.product_id, Number(r.c) || 0]));
   return {
     categories: cats.map(c => ({ id: c.id, name: c.name_ar, icon: c.icon || '🍽️', sort: c.sort || 0, is_active: !!c.is_active })),
-    products: await Promise.all(prods.map(productRow)),
+    products: await Promise.all(prods.map(p => productRow(p, orderCounts))),
   };
 }
 /* منيو Slice الحقيقي — يُزرع مرة واحدة بمفتاح إصدار، وبعده التعديل من لوحة الإدارة فقط.
@@ -378,6 +406,11 @@ async function orderRow(o) {
   return {
     id: o.id, code: o.code, customer_name: o.customer_name, phone: o.phone, address: o.address || '',
     notes: o.notes || '', status: o.status, status_ar: STATUS_AR[o.status] || o.status,
+    payment_method: o.payment_method || 'cash',
+    payment_method_ar: (PAYMENT_METHODS[o.payment_method] || {}).label || o.payment_method || 'كاش عند الاستلام',
+    payment_status: o.payment_status || 'unpaid',
+    payment_status_ar: PAYMENT_STATUS_AR[o.payment_status] || o.payment_status || '',
+    payment_reference: o.payment_reference || '', eta: RESTAURANT.etaMinutes,
     subtotal: round2(o.subtotal), delivery_fee: round2(o.delivery_fee), total: round2(o.total),
     created_at: o.created_at, updated_at: o.updated_at, items,
   };
@@ -440,9 +473,74 @@ function whatsappMessage(o, lines) {
   L.push('إجمالي الأصناف: ' + o.subtotal + ' ' + cur);
   L.push('التوصيل: ' + o.delivery_fee + ' ' + cur);
   L.push('الإجمالي: ' + o.total + ' ' + cur);
+  const pay = PAYMENT_METHODS[o.payment_method] || PAYMENT_METHODS.cash;
+  L.push('طريقة الدفع: ' + pay.label);
+  if (pay.electronic) {
+    L.push('حوّلت / هحوّل على رقم: ' + RESTAURANT.paymentNumber);
+    if (o.payment_reference) L.push('رقم المحفظة / مرجع التحويل: ' + o.payment_reference);
+    L.push('هبعت صورة التحويل هنا للتأكيد.');
+  }
   if (o.notes) L.push('ملاحظات: ' + o.notes);
   L.push('برجاء تأكيد استلام الطلب، شكرًا لكم.');
   return L.join('\n');
+}
+
+/* ---------------- عناوين العميل والمفضلة ---------------- */
+function addressText(a) {
+  if (!a) return '';
+  return [a.city, a.area, a.street, a.landmark ? 'علامة: ' + a.landmark : '']
+    .map(x => str(x, 300)).filter(Boolean).join('، ');
+}
+function addressRow(a) {
+  return {
+    id: a.id, label: a.label || 'البيت', city: a.city || '', area: a.area || '',
+    street: a.street || '', landmark: a.landmark || '', alt_phone: a.alt_phone || '',
+    is_default: !!a.is_default, text: addressText(a),
+  };
+}
+function addressInput(body) {
+  const a = {
+    label: str(body.label, 60) || 'البيت',
+    city: str(body.city, 100), area: str(body.area, 140),
+    street: str(body.street ?? body.address, 400),
+    landmark: str(body.landmark, 200), alt_phone: cleanPhone(body.alt_phone),
+  };
+  if (!a.street && !a.area) bad('اكتب المنطقة والشارع على الأقل');
+  if (a.alt_phone && a.alt_phone.replace(/\D/g, '').length < 10) bad('اكتب هاتفًا بديلًا صحيحًا أو سيبه فاضي');
+  return a;
+}
+async function userAddresses(user) {
+  let rows = await db.prepare(
+    'SELECT * FROM addresses WHERE user_id=? ORDER BY is_default DESC, created_at').all(user.id);
+  if (!rows.length && str(user.address, 500)) {
+    const id = uid();
+    await db.prepare(`INSERT INTO addresses(id,user_id,label,street,is_default,created_at,updated_at)
+      VALUES(?,?,?,?,1,?,?)`).run(id, user.id, 'البيت', str(user.address, 500), now(), now());
+    rows = await db.prepare('SELECT * FROM addresses WHERE user_id=?').all(user.id);
+  }
+  return rows.map(addressRow);
+}
+async function saveAddress(user, body, makeDefault) {
+  const a = addressInput(body);
+  const existing = await db.prepare('SELECT COUNT(*) c FROM addresses WHERE user_id=?').get(user.id);
+  const isDefault = makeDefault || !existing.c ? 1 : 0;
+  if (isDefault) await db.prepare('UPDATE addresses SET is_default=0 WHERE user_id=?').run(user.id);
+  const id = uid();
+  await db.prepare(`INSERT INTO addresses(id,user_id,label,city,area,street,landmark,alt_phone,is_default,created_at,updated_at)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?)`)
+    .run(id, user.id, a.label, a.city, a.area, a.street, a.landmark, a.alt_phone, isDefault, now(), now());
+  if (isDefault) await db.prepare('UPDATE users SET address=? WHERE id=?').run(addressText(a), user.id).catch(() => {});
+  return addressRow(await db.prepare('SELECT * FROM addresses WHERE id=?').get(id));
+}
+async function favoriteIds(userId) {
+  if (!userId) return [];
+  const rows = await db.prepare('SELECT product_id FROM favorites WHERE user_id=?').all(userId);
+  return rows.map(r => r.product_id);
+}
+async function requireCustomer(req) {
+  const u = await currentUser(req);
+  if (!u) throw new ApiError(401, 'سجّل دخول أولًا');
+  return u;
 }
 
 /* ---------------- المسارات ---------------- */
@@ -455,11 +553,14 @@ function R(method, pattern, handler) {
 
 R('GET', '/api/bootstrap', async (req, res, { send }) => {
   ensureCsrfCookie(req, res);
+  const me = await currentUser(req);
   send({
     needs_setup: await needsSetup(),
     restaurant: { ...RESTAURANT, open_now: openNow() },
+    payment_methods: Object.entries(PAYMENT_METHODS).map(([id, m]) => ({ id, ...m })),
     admin: publicAdmin(await sessionUser(req)),
-    customer: publicCustomer(await currentUser(req)),
+    customer: publicCustomer(me),
+    favorites: await favoriteIds(me && me.id),
     ...(await menuData(false)),
   });
 });
@@ -470,8 +571,48 @@ R('GET', '/api/products', async (req, res, { query, send }) => {
   if (query.category) products = products.filter(p => p.category_id === query.category);
   if (query.q) {
     const t = str(query.q, 100).toLowerCase();
-    products = products.filter(p => (p.name + ' ' + p.desc).toLowerCase().includes(t));
+    products = products.filter(p => (p.name + ' ' + p.name_en + ' ' + p.desc).toLowerCase().includes(t));
   }
+  if (query.flag === 'bestseller') products = products.filter(p => p.is_bestseller || p.orders_count > 0);
+  if (query.flag === 'new') products = products.filter(p => p.is_new);
+  if (query.flag === 'featured') products = products.filter(p => p.is_featured);
+  if (query.sort === 'price_asc') products.sort((a, b) => a.price - b.price);
+  else if (query.sort === 'price_desc') products.sort((a, b) => b.price - a.price);
+  else if (query.sort === 'popular') products.sort((a, b) => b.orders_count - a.orders_count || a.sort - b.sort);
+  else if (query.sort === 'new') products.sort((a, b) => (b.is_new - a.is_new) || a.sort - b.sort);
+  send({ products });
+});
+R('GET', '/api/search/suggest', async (req, res, { query, send }) => {
+  const t = str(query.q, 100).toLowerCase();
+  if (!t) return send({ products: [] });
+  const menu = await menuData(false);
+  const catName = id => (menu.categories.find(c => c.id === id) || {}).name || '';
+  const scored = menu.products
+    .map(p => {
+      const hay = (p.name + ' ' + p.name_en + ' ' + p.desc + ' ' + catName(p.category_id)).toLowerCase();
+      const score = p.name.toLowerCase().startsWith(t) ? 3 : hay.includes(t) ? 1 : 0;
+      return { p, score };
+    })
+    .filter(x => x.score)
+    .sort((a, b) => b.score - a.score || b.p.orders_count - a.p.orders_count)
+    .slice(0, 8)
+    .map(({ p }) => ({ id: p.id, name: p.name, price: p.price, image: p.image, category: catName(p.category_id) }));
+  send({ products: scored });
+});
+R('POST', '/api/cart/suggestions', async (req, res, { body, send }) => {
+  const inCart = new Set((Array.isArray(body.product_ids) ? body.product_ids : []).map(String));
+  const menu = await menuData(false);
+  const catName = id => (menu.categories.find(c => c.id === id) || {}).name || '';
+  const rank = p => {
+    const c = catName(p.category_id);
+    let score = p.orders_count * 2 + (p.is_featured ? 6 : 0) + (p.is_bestseller ? 6 : 0);
+    if (/بطاطس|إضافات/.test(c)) score += 30;
+    if (/حلويات/.test(c)) score += 22;
+    if (/سلايس/.test(c)) score += 12;
+    return score;
+  };
+  const products = menu.products.filter(p => !inCart.has(p.id))
+    .sort((a, b) => rank(b) - rank(a)).slice(0, 4);
   send({ products });
 });
 R('POST', '/api/setup', async (req, res, { body, send }) => {
@@ -524,6 +665,10 @@ R('POST', '/api/account/register', async (req, res, { body, send }) => {
   const id = uid();
   await db.prepare('INSERT INTO users(id,name,email,phone,address,password_hash,created_at) VALUES(?,?,?,?,?,?,?)')
     .run(id, name, email || null, phone || null, str(body.address, 500), await hashPassword(body.password), now());
+  if (str(body.address, 500)) {
+    const u = await db.prepare('SELECT * FROM users WHERE id=?').get(id);
+    await saveAddress(u, { label: 'البيت', street: str(body.address, 500) }, true).catch(() => {});
+  }
   await createSession(res, id, req);
   send({ ok: true, customer: publicCustomer(await db.prepare('SELECT * FROM users WHERE id=?').get(id)) });
 });
@@ -557,8 +702,14 @@ R('PATCH', '/api/account/address', async (req, res, { body, send }) => {
   if (phone && phone.replace(/\D/g, '').length < 10) bad('اكتب رقم هاتف صحيح');
   if (phone && phone !== u.phone && await db.prepare('SELECT 1 FROM users WHERE phone=? AND id<>?').get(phone, u.id))
     bad('رقم الهاتف مستخدم في حساب تاني');
+  const address = str(body.address ?? u.address, 500);
   await db.prepare('UPDATE users SET name=?,phone=?,address=? WHERE id=?')
-    .run(name, phone || null, str(body.address ?? u.address, 500), u.id);
+    .run(name, phone || null, address, u.id);
+  const existing = await userAddresses(u);
+  const def = existing.find(x => x.is_default) || existing[0];
+  if (def && address) await db.prepare('UPDATE addresses SET street=?,updated_at=? WHERE id=?')
+    .run(address, now(), def.id);
+  else if (address) await saveAddress(u, { label: 'البيت', street: address }, true);
   send({ ok: true, customer: publicCustomer(await db.prepare('SELECT * FROM users WHERE id=?').get(u.id)) });
 });
 R('GET', '/api/account/orders', async (req, res, { send }) => {
@@ -568,16 +719,123 @@ R('GET', '/api/account/orders', async (req, res, { send }) => {
   send({ orders: await Promise.all(rows.map(orderRow)) });
 });
 
+R('PATCH', '/api/account/profile', async (req, res, { body, send }) => {
+  const u = await requireCustomer(req);
+  const name = str(body.name ?? u.name, 120) || u.name;
+  const phone = body.phone === undefined ? u.phone : cleanPhone(body.phone);
+  const email = body.email === undefined ? u.email : str(body.email, 160).toLowerCase();
+  if (phone && phone.replace(/\D/g, '').length < 10) bad('اكتب رقم هاتف صحيح');
+  if (email && !validEmail(email)) bad('اكتب بريدًا صحيحًا');
+  if (phone && phone !== u.phone && await db.prepare('SELECT 1 FROM users WHERE phone=? AND id<>?').get(phone, u.id))
+    bad('رقم الهاتف مستخدم في حساب تاني');
+  if (email && email !== (u.email || '') &&
+      await db.prepare('SELECT 1 FROM users WHERE LOWER(email)=? AND id<>?').get(email, u.id))
+    bad('البريد مستخدم في حساب تاني');
+  await db.prepare('UPDATE users SET name=?,phone=?,email=? WHERE id=?')
+    .run(name, phone || null, email || null, u.id);
+  send({ ok: true, customer: publicCustomer(await db.prepare('SELECT * FROM users WHERE id=?').get(u.id)) });
+});
+R('GET', '/api/account/addresses', async (req, res, { send }) => {
+  const u = await requireCustomer(req);
+  send({ addresses: await userAddresses(u) });
+});
+R('POST', '/api/account/addresses', async (req, res, { body, send }) => {
+  const u = await requireCustomer(req);
+  if (!rateLimit('address:' + u.id, 60, 3600e3)) throw new ApiError(429, 'محاولات كتير، استنى شوية');
+  const count = (await db.prepare('SELECT COUNT(*) c FROM addresses WHERE user_id=?').get(u.id)).c;
+  if (count >= 12) bad('عندك عناوين كتير، احذف عنوان قديم الأول');
+  const address = await saveAddress(u, body, !!body.is_default);
+  send({ ok: true, address, addresses: await userAddresses(u) });
+});
+R('PATCH', '/api/account/addresses/:id', async (req, res, { params, body, send }) => {
+  const u = await requireCustomer(req);
+  const old = await db.prepare('SELECT * FROM addresses WHERE id=? AND user_id=?').get(params.id, u.id);
+  if (!old) throw new ApiError(404, 'العنوان غير موجود');
+  const a = addressInput({ ...old, ...body, street: body.street ?? body.address ?? old.street });
+  const isDefault = body.is_default === undefined ? old.is_default : (body.is_default ? 1 : 0);
+  if (isDefault) await db.prepare('UPDATE addresses SET is_default=0 WHERE user_id=?').run(u.id);
+  await db.prepare(`UPDATE addresses SET label=?,city=?,area=?,street=?,landmark=?,alt_phone=?,is_default=?,updated_at=?
+    WHERE id=? AND user_id=?`)
+    .run(a.label, a.city, a.area, a.street, a.landmark, a.alt_phone, isDefault, now(), old.id, u.id);
+  if (isDefault) await db.prepare('UPDATE users SET address=? WHERE id=?').run(addressText(a), u.id).catch(() => {});
+  send({ ok: true, addresses: await userAddresses(u) });
+});
+R('POST', '/api/account/addresses/:id/default', async (req, res, { params, send }) => {
+  const u = await requireCustomer(req);
+  const old = await db.prepare('SELECT * FROM addresses WHERE id=? AND user_id=?').get(params.id, u.id);
+  if (!old) throw new ApiError(404, 'العنوان غير موجود');
+  await db.prepare('UPDATE addresses SET is_default=0 WHERE user_id=?').run(u.id);
+  await db.prepare('UPDATE addresses SET is_default=1,updated_at=? WHERE id=?').run(now(), old.id);
+  await db.prepare('UPDATE users SET address=? WHERE id=?').run(addressText(old), u.id).catch(() => {});
+  send({ ok: true, addresses: await userAddresses(u) });
+});
+R('DELETE', '/api/account/addresses/:id', async (req, res, { params, send }) => {
+  const u = await requireCustomer(req);
+  const old = await db.prepare('SELECT * FROM addresses WHERE id=? AND user_id=?').get(params.id, u.id);
+  if (!old) throw new ApiError(404, 'العنوان غير موجود');
+  await db.prepare('DELETE FROM addresses WHERE id=? AND user_id=?').run(old.id, u.id);
+  if (old.is_default) {
+    const next = await db.prepare(
+      'SELECT * FROM addresses WHERE user_id=? ORDER BY created_at LIMIT 1').get(u.id);
+    if (next) {
+      await db.prepare('UPDATE addresses SET is_default=1 WHERE id=?').run(next.id);
+      await db.prepare('UPDATE users SET address=? WHERE id=?').run(addressText(next), u.id).catch(() => {});
+    } else {
+      await db.prepare("UPDATE users SET address='' WHERE id=?").run(u.id).catch(() => {});
+    }
+  }
+  send({ ok: true, addresses: await userAddresses(u) });
+});
+R('GET', '/api/account/favorites', async (req, res, { send }) => {
+  const u = await requireCustomer(req);
+  const ids = await favoriteIds(u.id);
+  const menu = await menuData(false);
+  send({ favorites: ids, products: menu.products.filter(p => ids.includes(p.id)) });
+});
+R('POST', '/api/account/favorites', async (req, res, { body, send }) => {
+  const u = await requireCustomer(req);
+  if (!rateLimit('favorite:' + u.id, 240, 3600e3)) throw new ApiError(429, 'محاولات كتير، استنى شوية');
+  const pid = str(body.product_id, 80);
+  if (!await db.prepare('SELECT 1 FROM products WHERE id=?').get(pid)) bad('الصنف غير موجود');
+  const existing = await db.prepare('SELECT 1 FROM favorites WHERE user_id=? AND product_id=?').get(u.id, pid);
+  if (existing) await db.prepare('DELETE FROM favorites WHERE user_id=? AND product_id=?').run(u.id, pid);
+  else await db.prepare('INSERT INTO favorites(user_id,product_id,created_at) VALUES(?,?,?)').run(u.id, pid, now());
+  send({ ok: true, favorite: !existing, favorites: await favoriteIds(u.id) });
+});
+R('DELETE', '/api/account/favorites/:id', async (req, res, { params, send }) => {
+  const u = await requireCustomer(req);
+  await db.prepare('DELETE FROM favorites WHERE user_id=? AND product_id=?').run(u.id, params.id);
+  send({ ok: true, favorite: false, favorites: await favoriteIds(u.id) });
+});
+
 R('POST', '/api/orders', async (req, res, { body, send }) => {
   if (!rateLimit('order:' + req.socket.remoteAddress, 20, 3600e3))
     throw new ApiError(429, 'طلبات كتير في وقت قصير، استنى شوية');
   const me = await currentUser(req);
   const name = str(body.customer_name, 120) || (me ? me.name : '');
   const phone = cleanPhone(body.phone) || (me ? cleanPhone(me.phone) : '');
-  const address = str(body.address, 500) || (me ? str(me.address, 500) : '');
+  let address = str(body.address, 500);
+  let addressId = null;
+  if (body.address_id) {
+    if (!me) bad('سجّل دخول عشان تختار من عناوينك');
+    const saved = await db.prepare('SELECT * FROM addresses WHERE id=? AND user_id=?')
+      .get(str(body.address_id, 80), me.id);
+    if (!saved) bad('العنوان المختار غير موجود في حسابك');
+    address = addressText(saved);
+    addressId = saved.id;
+  }
+  if (!address && me) {
+    const def = (await userAddresses(me)).find(a => a.is_default);
+    if (def) { address = def.text; addressId = def.id; }
+    else address = str(me.address, 500);
+  }
   if (!name) bad('اكتب اسمك');
   if (phone.replace(/\D/g, '').length < 10) bad('اكتب رقم هاتف صحيح');
   if (!address) bad('اكتب عنوان التوصيل');
+  const paymentMethod = str(body.payment_method, 40) || 'cash';
+  if (!PAYMENT_METHODS[paymentMethod]) bad('اختر طريقة دفع صحيحة');
+  const paymentReference = str(body.payment_reference, 120);
+  const paymentStatus = PAYMENT_METHODS[paymentMethod].electronic ? 'awaiting_transfer' : 'on_delivery';
   const { lines, subtotal } = await priceItems(body.items);
   const deliveryFee = RESTAURANT.deliveryFee;
   const total = round2(subtotal + deliveryFee);
@@ -589,13 +847,14 @@ R('POST', '/api/orders', async (req, res, { body, send }) => {
   const order = {
     id, code, customer_name: name, phone, address, notes: str(body.notes, 600),
     subtotal, delivery_fee: deliveryFee, total,
+    payment_method: paymentMethod, payment_status: paymentStatus, payment_reference: paymentReference,
   };
   await withTx(async () => {
     await db.prepare(`INSERT INTO orders(id,code,invoice_no,user_id,customer_name,phone,fulfillment,address,channel,status,
-      payment_method,payment_status,subtotal,discount,delivery_fee,tax,payment_fee,total,notes,created_at,updated_at)
-      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+      payment_method,payment_status,payment_reference,address_id,subtotal,discount,delivery_fee,tax,payment_fee,total,notes,created_at,updated_at)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
       .run(id, code, 'INV-' + stamp + '-' + code.slice(-4), me ? me.id : null, name, phone, 'delivery', address, 'whatsapp', 'new',
-        'whatsapp', 'unpaid', subtotal, 0, deliveryFee, 0, 0, total, order.notes, now(), now());
+        paymentMethod, paymentStatus, paymentReference, addressId, subtotal, 0, deliveryFee, 0, 0, total, order.notes, now(), now());
     const ins = db.prepare(`INSERT INTO order_items(id,order_id,product_id,name_ar,name_en,unit_price,qty,options,removed,notes,line_total)
       VALUES(?,?,?,?,?,?,?,?,?,?,?)`);
     for (const l of lines)
@@ -603,16 +862,50 @@ R('POST', '/api/orders', async (req, res, { body, send }) => {
     await db.prepare('INSERT INTO order_history(id,order_id,status,note,actor_id,created_at) VALUES(?,?,?,?,?,?)')
       .run(uid(), id, 'new', 'طلب من الموقع، بانتظار تأكيد المحل على واتساب', '', now());
   });
-  if (me && address && address !== me.address)
+  if (me && body.save_address && !addressId) {
+    const parts = (body.new_address && typeof body.new_address === 'object') ? body.new_address : { street: address };
+    await saveAddress(me, { label: 'البيت', ...parts }, !!body.save_address_default).catch(() => {});
+  } else if (me && address && address !== me.address && !addressId) {
     await db.prepare('UPDATE users SET address=? WHERE id=?').run(address, me.id).catch(() => {});
+  }
   send({
     ok: true,
-    order: { id, code, subtotal, delivery_fee: deliveryFee, total, status: 'new', status_ar: 'جديد' },
+    order: {
+      id, code, subtotal, delivery_fee: deliveryFee, total, status: 'new', status_ar: 'جديد',
+      payment_method: paymentMethod, payment_method_ar: PAYMENT_METHODS[paymentMethod].label,
+      payment_status: paymentStatus, payment_status_ar: PAYMENT_STATUS_AR[paymentStatus],
+      payment_reference: paymentReference, eta: RESTAURANT.etaMinutes,
+    },
     whatsapp_url: 'https://wa.me/' + whatsappNumber() + '?text=' + encodeURIComponent(whatsappMessage(order, lines)),
     message: 'تم تسجيل طلبك. كمّل إرسال الرسالة على واتساب عشان المحل يؤكده.',
   });
 });
 
+
+R('POST', '/api/orders/track', async (req, res, { body, send }) => {
+  if (!rateLimit('track:' + req.socket.remoteAddress, 30, 3600e3))
+    throw new ApiError(429, 'محاولات كتير، استنى شوية');
+  const code = str(body.code, 40).toUpperCase();
+  const phone = cleanPhone(body.phone).replace(/\D/g, '');
+  if (!code || phone.length < 10) bad('اكتب رقم الطلب ورقم الهاتف اللي طلبت بيه');
+  const o = await db.prepare('SELECT * FROM orders WHERE UPPER(code)=?').get(code);
+  if (!o || cleanPhone(o.phone).replace(/\D/g, '') !== phone)
+    throw new ApiError(404, 'مش لاقيين طلب بالبيانات دي، راجع رقم الطلب والهاتف');
+  const history = await db.prepare(
+    'SELECT status,note,created_at FROM order_history WHERE order_id=? ORDER BY created_at').all(o.id);
+  const order = await orderRow(o);
+  send({
+    order: {
+      code: order.code, status: order.status, status_ar: order.status_ar,
+      customer_name: order.customer_name, address: order.address,
+      payment_method_ar: order.payment_method_ar, payment_status_ar: order.payment_status_ar,
+      subtotal: order.subtotal, delivery_fee: order.delivery_fee, total: order.total,
+      eta: RESTAURANT.etaMinutes, created_at: order.created_at, updated_at: order.updated_at,
+      items: order.items,
+    },
+    history: history.map(h => ({ status: h.status, status_ar: STATUS_AR[h.status] || h.status, created_at: h.created_at })),
+  });
+});
 
 /* إدارة: نظرة عامة وعملاء وبحث عام — قراءة من البيانات الحقيقية فقط. */
 function cairoDate(value) {
@@ -661,7 +954,19 @@ async function adminOverview() {
   }
   const menu = await menuData(true);
   const customers = await adminCustomers('');
+  const paymentReport = Object.entries(PAYMENT_METHODS).map(([id, m]) => {
+    const list = live.filter(o => (o.payment_method || 'cash') === id);
+    return {
+      id, label: m.label, orders: list.length, sales: sum(list),
+      awaiting: orders.filter(o => (o.payment_method || 'cash') === id &&
+        o.payment_status === 'awaiting_transfer').length,
+      confirmed: orders.filter(o => (o.payment_method || 'cash') === id &&
+        ['confirmed', 'paid'].includes(o.payment_status)).length,
+    };
+  });
   return {
+    payment_report: paymentReport,
+    awaiting_payment: orders.filter(o => o.payment_status === 'awaiting_transfer').length,
     stats: {
       orders_today: todayOrders.length,
       new_orders: orders.filter(isNewOrder).length,
@@ -761,6 +1066,8 @@ R('GET', '/api/admin/orders', async (req, res, { query, send }) => {
     const t = str(query.q, 100).toLowerCase();
     rows = rows.filter(o => (o.code + ' ' + o.customer_name + ' ' + o.phone).toLowerCase().includes(t));
   }
+  if (query.payment_method) rows = rows.filter(o => (o.payment_method || 'cash') === query.payment_method);
+  if (query.payment_status) rows = rows.filter(o => o.payment_status === query.payment_status);
   if (query.from) rows = rows.filter(o => cairoDate(o.created_at) >= str(query.from, 10));
   if (query.to) rows = rows.filter(o => cairoDate(o.created_at) <= str(query.to, 10));
   send({ orders: await Promise.all(rows.map(orderRow)) });
@@ -775,10 +1082,22 @@ R('PATCH', '/api/admin/orders/:id', async (req, res, { params, body, send }) => 
   const admin = await requireAdmin(req);
   const o = await db.prepare('SELECT * FROM orders WHERE id=?').get(params.id);
   if (!o) throw new ApiError(404, 'الطلب غير موجود');
-  if (!ORDER_STATUSES.includes(body.status)) bad('حالة غير صحيحة');
-  await db.prepare('UPDATE orders SET status=?,updated_at=? WHERE id=?').run(body.status, now(), o.id);
-  await db.prepare('INSERT INTO order_history(id,order_id,status,note,actor_id,created_at) VALUES(?,?,?,?,?,?)')
-    .run(uid(), o.id, body.status, '', admin.id, now());
+  const wantsStatus = body.status !== undefined;
+  const wantsPayment = body.payment_status !== undefined || body.payment_confirmed !== undefined;
+  if (!wantsStatus && !wantsPayment) bad('مفيش تعديل مطلوب');
+  if (wantsStatus) {
+    if (!ORDER_STATUSES.includes(body.status)) bad('حالة غير صحيحة');
+    await db.prepare('UPDATE orders SET status=?,updated_at=? WHERE id=?').run(body.status, now(), o.id);
+    await db.prepare('INSERT INTO order_history(id,order_id,status,note,actor_id,created_at) VALUES(?,?,?,?,?,?)')
+      .run(uid(), o.id, body.status, '', admin.id, now());
+  }
+  if (wantsPayment) {
+    const next = body.payment_confirmed ? 'confirmed' : str(body.payment_status, 40);
+    if (!['on_delivery', 'awaiting_transfer', 'confirmed'].includes(next)) bad('حالة دفع غير صحيحة');
+    await db.prepare('UPDATE orders SET payment_status=?,updated_at=? WHERE id=?').run(next, now(), o.id);
+    await db.prepare('INSERT INTO order_history(id,order_id,status,note,actor_id,created_at) VALUES(?,?,?,?,?,?)')
+      .run(uid(), o.id, o.status, 'الدفع: ' + PAYMENT_STATUS_AR[next], admin.id, now());
+  }
   send({ ok: true, order: await orderRow(await db.prepare('SELECT * FROM orders WHERE id=?').get(o.id)) });
 });
 

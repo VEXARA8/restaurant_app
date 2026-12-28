@@ -2,7 +2,7 @@
 /* PWA service worker — caches only the static app shell for fast repeat
    opens and a graceful offline screen. API calls, uploads and anything
    account-related are NEVER cached. */
-const CACHE = 'restaurant-shell-v5';
+const CACHE = 'restaurant-shell-v6';
 const SHELL = ['/', '/index.html', '/styles.css', '/app.js',
   '/manifest.webmanifest', '/icon.svg'];
 

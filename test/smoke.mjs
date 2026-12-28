@@ -343,6 +343,18 @@ try {
     css.includes('html[data-theme="dark"]') && indexHtml.includes('wasaya_theme') && appJs.includes('data-theme-toggle'));
   check('أنيميشن ظهور وصور وطيران للسلة واحترام تقليل الحركة',
     css.includes('.reveal') && css.includes('kenburns') && appJs.includes('flyToCart') && css.includes('prefers-reduced-motion'));
+  check('هيرو اصنع بيتزتك: مسرح وبخار ومكونات طائرة وطبقات إضافات',
+    appJs.includes('pizza-stage') && appJs.includes('steam-path') && appJs.includes('float-ing') &&
+    appJs.includes('pizzaLayerHtml') && appJs.includes('اصنع بيتزتك على مزاجك') &&
+    css.includes('.pizza-disc') && css.includes('.layer-cheese') && css.includes('.piece-pepperoni'));
+  check('صنع البيتزا مربوط بالسلة: حجم وإضافات وسعر متحدث وزر إضافة',
+    appJs.includes('data-builder-size') && appJs.includes('data-builder-extra') &&
+    appJs.includes('builder-price') && appJs.includes('builder-add') &&
+    appJs.includes('ضيفها للسلة') && appJs.includes('builderProduct') &&
+    css.includes('.pizza-builder') && css.includes('.extra-chip.on') && css.includes('.size-btn.on'));
+  check('حركة هيرو: عمق مؤشر وتمرير وأزرار مغناطيسية',
+    appJs.includes('bindHeroMotion') && appJs.includes('--hero-scroll') &&
+    appJs.includes('magnetic') && css.includes('.hero-aurora') && css.includes('.flour-dot'));
   check('تأثيرات خفيفة: ضوء بطاقات ونص لامع وشريط متحرك وبنتو وعدّاد وشريط سفلي',
     css.includes('.spotlight') && css.includes('.shiny-text') && css.includes('.marquee') &&
     css.includes('.bento') && css.includes('.dock') && css.includes('.glow-border') &&

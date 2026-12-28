@@ -1,5 +1,5 @@
-/* اختبار النطاق البسيط: منيو، طلب واتساب مسجل، إدارة طلبات وأصناف وأقسام،
-   وبقاء بيانات قاعدة قديمة دون حذف. */
+/* اختبار الموقع: منيو وحساب وطلب واتساب مسجل ولوحة إدارة كبيرة
+   (نظرة عامة وطلبات وأصناف وأقسام وعملاء وبحث)، وبقاء بيانات قاعدة قديمة. */
 import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -107,19 +107,29 @@ try {
     r.data.restaurant.whatsapp === '01024941694' && r.data.restaurant.deliveryFee === 25);
   check('لا إعدادات ولا فروع ولا دفع في bootstrap',
     !('settings' in r.data) && !('branches' in r.data) && !('payment_methods' in r.data));
-  check('صنف القاعدة القديمة ظاهر في المنيو', r.data.products.some(p => p.id === 'prod-old' && p.price === 200));
-  check('قسم القاعدة القديمة ظاهر', r.data.categories.some(c => c.id === 'cat-old'));
+  check('منيو Slice استبدل التجريبي: 8 أقسام و42 صنفًا', r.data.categories.length === 8 && r.data.products.length === 42,
+    r.data.categories.length + '/' + r.data.products.length);
+  check('الصنف والقسم التجريبيان اختفيا', !r.data.products.some(p => p.id === 'prod-old') && !r.data.categories.some(c => c.id === 'cat-old'));
+  check('كل صنف له صورة فريدة', r.data.products.every(p => p.image.startsWith('https://')) &&
+    new Set(r.data.products.map(p => p.image)).size === 42);
+  const marg = r.data.products.find(p => p.id === 'slice-margherita');
+  check('مارجريتا بسعر وأحجام M/L/XL ومميزة', marg.price === 120 && marg.is_featured &&
+    marg.options.filter(o => o.kind === 'size').map(o => marg.price + o.price_delta).join('/') === '120/155/200');
+  check('إضافات Slice على البيتزا بأسعار الوسط', marg.options.filter(o => o.kind === 'extra').length === 14 &&
+    marg.options.some(o => o.name_ar === 'أطراف موتزاريلا ستيكس' && o.price_delta === 75));
+  check('أقسام Slice بالترتيب', r.data.categories.map(c => c.name).join('،') ===
+    'بيتزا جبن وخضار،بيتزا دجاج،بيتزا لحم،بيتزا سي فود،سلايس،كالزوني،حلويات،إضافات وبطاطس');
 
   r = await guest('GET', '/api/menu');
-  check('مسار المنيو يعمل', r.status === 200 && r.data.products.length >= 1);
-  r = await guest('GET', '/api/products?q=' + encodeURIComponent('كفتة'));
-  check('بحث الأصناف يعمل', r.data.products.some(p => p.id === 'prod-old'));
+  check('مسار المنيو يعمل', r.status === 200 && r.data.products.length === 42);
+  r = await guest('GET', '/api/products?q=' + encodeURIComponent('مارجريتا'));
+  check('بحث الأصناف يعمل', r.data.products.some(p => p.id === 'slice-margherita'));
   r = await guest('GET', '/api/categories');
-  check('مسار الأقسام يعمل', r.data.categories.length >= 1);
+  check('مسار الأقسام يعمل', r.data.categories.length === 8);
 
-  r = await guest('POST', '/api/orders', { customer_name: 'أحمد', phone: '01012345678', items: [{ product_id: 'prod-old', qty: 1 }] });
+  r = await guest('POST', '/api/orders', { customer_name: 'أحمد', phone: '01012345678', items: [{ product_id: 'slice-margherita', qty: 1, option_ids: ['slice-margherita-s0'] }] });
   check('رفض طلب من غير عنوان', r.status === 400);
-  r = await guest('POST', '/api/orders', { customer_name: 'أحمد', phone: '123', address: 'المنصورة', items: [{ product_id: 'prod-old', qty: 1 }] });
+  r = await guest('POST', '/api/orders', { customer_name: 'أحمد', phone: '123', address: 'المنصورة', items: [{ product_id: 'slice-margherita', qty: 1, option_ids: ['slice-margherita-s0'] }] });
   check('رفض رقم هاتف ناقص', r.status === 400);
   r = await guest('POST', '/api/orders', { customer_name: 'أحمد', phone: '01012345678', address: 'المنصورة', items: [] });
   check('رفض سلة فاضية', r.status === 400);
@@ -129,20 +139,24 @@ try {
   r = await guest('POST', '/api/orders', {
     customer_name: 'أحمد محمد', phone: '01012345678', address: 'المنصورة، شارع الجمهورية',
     notes: 'اتصل قبل الوصول', total: 1,
-    items: [{ product_id: 'prod-old', qty: 2, option_ids: ['opt-old'], notes: 'من غير بصل' }],
+    items: [{ product_id: 'slice-margherita', qty: 2, option_ids: ['slice-margherita-s0', 'slice-margherita-x0'], notes: 'من غير بصل' }],
   });
   check('تسجيل طلب واتساب ناجح', r.status === 200 && r.data.order.status === 'new', JSON.stringify(r.data));
-  check('السعر محسوب خادميًا لا من العميل', r.data.order.subtotal === 430 && r.data.order.delivery_fee === 25 && r.data.order.total === 455);
+  check('السعر محسوب خادميًا لا من العميل', r.data.order.subtotal === 320 && r.data.order.delivery_fee === 25 && r.data.order.total === 345);
   const wa = new URL(r.data.whatsapp_url);
   const waText = wa.searchParams.get('text') || '';
   check('رابط واتساب على رقم المحل بصيغة دولية', wa.hostname === 'wa.me' && wa.pathname === '/201024941694');
   check('رسالة واتساب فيها الرقم والأصناف والإجمالي والبيانات',
-    waText.includes(r.data.order.code) && waText.includes('كفتة قديمة × 2') && waText.includes('جبنة') &&
-    waText.includes('455') && waText.includes('أحمد محمد') && waText.includes('شارع الجمهورية') && waText.includes('اتصل قبل الوصول'));
+    waText.includes(r.data.order.code) && waText.includes('مارجريتا × 2') && waText.includes('موتزاريلا') &&
+    waText.includes('345') && waText.includes('أحمد محمد') && waText.includes('شارع الجمهورية') && waText.includes('اتصل قبل الوصول'));
   const newOrderId = r.data.order.id;
 
   r = await guest('GET', '/api/admin/orders');
   check('الزائر ممنوع من طلبات الإدارة', r.status === 401);
+  for (const url of ['/api/admin/overview', '/api/admin/customers', '/api/admin/search?q=x']) {
+    r = await guest('GET', url);
+    check('الزائر ممنوع من ' + url, r.status === 401);
+  }
   r = await admin('POST', '/api/auth/login', { identifier: 'admin@test.local', password: 'wrong-pass' });
   check('رفض كلمة مرور غلط', r.status === 401);
   r = await admin('POST', '/api/auth/login', { identifier: '01000000001', password: 'admin-pass-123' });
@@ -154,6 +168,12 @@ try {
     r.data.orders.some(o => o.id === 'order-old'));
   r = await admin('GET', '/api/admin/orders?q=' + encodeURIComponent('أحمد'));
   check('بحث الطلبات يعمل', r.data.orders.length === 1 && r.data.orders[0].id === newOrderId);
+  const cairoToday = new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Cairo' }).format(new Date());
+  r = await admin('GET', '/api/admin/orders?from=' + cairoToday + '&to=' + cairoToday);
+  check('فلترة الطلبات بتاريخ النهاردة', r.data.orders.some(o => o.id === newOrderId) &&
+    !r.data.orders.some(o => o.id === 'order-old'));
+  r = await admin('GET', '/api/admin/orders?from=2999-01-01');
+  check('فلترة تاريخ مستقبلي بلا نتائج', r.data.orders.length === 0);
   r = await admin('PATCH', '/api/admin/orders/' + newOrderId, { status: 'confirmed' });
   check('تأكيد الطلب', r.data.order.status_ar === 'مؤكد');
   r = await admin('PATCH', '/api/admin/orders/' + newOrderId, { status: 'preparing' });
@@ -170,7 +190,7 @@ try {
   check('تعديل قسم', r.data.category.name === 'حلويات شرقية');
   r = await admin('PATCH', '/api/admin/categories/' + dessertCat, { sort: -1 });
   check('ترتيب قسم', r.data.category.sort === -1);
-  r = await admin('DELETE', '/api/admin/categories/cat-old');
+  r = await admin('DELETE', '/api/admin/categories/slice-cat-pizza-cheese');
   check('رفض حذف قسم فيه أصناف', r.status === 400);
 
   r = await admin('POST', '/api/admin/products', {
@@ -211,7 +231,7 @@ try {
     ['POST', '/api/reservations'], ['POST', '/api/catering'],
     ['GET', '/api/orders/track'], ['GET', '/api/reviews'],
     ['GET', '/api/admin/dashboard'], ['GET', '/api/admin/reports'],
-    ['GET', '/api/admin/customers'], ['GET', '/api/admin/staff'],
+    ['GET', '/api/admin/staff'],
     ['GET', '/api/admin/roles'], ['GET', '/api/admin/branches'],
     ['GET', '/api/admin/payments'], ['GET', '/api/admin/backup'],
     ['GET', '/api/admin/audit'],
@@ -235,8 +255,8 @@ try {
   check('رفض هاتف مسجل من قبل', r.status === 400);
   r = await cust('GET', '/api/account/me');
   check('جلسة العميل باقية', r.data.customer.phone === '01098765432');
-  r = await cust('POST', '/api/orders', { items: [{ product_id: 'prod-old', qty: 1 }] });
-  check('طلب المسجل ببيانات حسابه دون إعادة كتابة', r.status === 200 && r.data.order.total === 225, JSON.stringify(r.data));
+  r = await cust('POST', '/api/orders', { items: [{ product_id: 'slice-margherita', qty: 1, option_ids: ['slice-margherita-s0'] }] });
+  check('طلب المسجل ببيانات حسابه دون إعادة كتابة', r.status === 200 && r.data.order.total === 145, JSON.stringify(r.data));
   const custOrderId = r.data.order.id;
   r = await cust('GET', '/api/account/orders');
   check('طلباتي فيها الطلب المرتبط بالحساب', r.data.orders.some(o => o.id === custOrderId));
@@ -259,11 +279,56 @@ try {
   r = await admin('GET', '/api/admin/orders');
   check('طلب العميل المسجل ظاهر في الإدارة', r.data.orders.some(o => o.id === custOrderId && o.customer_name === 'سارة محمد'));
 
+  /* نظرة عامة وعملاء وبحث عام من البيانات الحقيقية */
+  r = await admin('GET', '/api/admin/overview');
+  check('نظرة عامة: طلبات ومبيعات النهاردة', r.status === 200 &&
+    r.data.stats.orders_today === 2 && r.data.stats.sales_today === 490 &&
+    r.data.stats.sales_month === 490 && r.data.stats.new_orders === 1, JSON.stringify(r.data.stats));
+  check('نظرة عامة: أصناف وأقسام وعملاء وإجمالي طلبات',
+    r.data.stats.products === 42 && r.data.stats.categories === 8 &&
+    r.data.stats.customers === 3 && r.data.stats.orders_total === 3);
+  check('رسم آخر 7 أيام كامل', r.data.last7.length === 7 &&
+    r.data.last7[6].orders === 2 && r.data.last7[6].sales === 490);
+  check('أحدث الطلبات في النظرة العامة', r.data.recent_orders.length === 3 &&
+    r.data.recent_orders[0].id === custOrderId);
+  check('أكثر الأصناف طلبًا من الطلبات الحقيقية',
+    r.data.top_products[0].name === 'مارجريتا' && r.data.top_products[0].qty === 3 &&
+    r.data.top_products[0].total === 440, JSON.stringify(r.data.top_products));
+  r = await admin('GET', '/api/admin/customers');
+  const sara = r.data.customers.find(c => c.name === 'سارة محمد');
+  const ahmed = r.data.customers.find(c => c.name === 'أحمد محمد');
+  check('العملاء من الحسابات والطلبات', r.data.customers.length === 3 &&
+    sara.registered === true && sara.orders_count === 1 && sara.total_spent === 145 &&
+    ahmed.registered === false && ahmed.orders_count === 1 && ahmed.total_spent === 345 &&
+    !!sara.last_order_at, JSON.stringify(r.data.customers));
+  check('الأدمن لا يظهر ضمن العملاء', !r.data.customers.some(c => c.name === 'صاحب المحل'));
+  r = await admin('GET', '/api/admin/customers?q=' + encodeURIComponent('سارة'));
+  check('بحث العملاء يعمل', r.data.customers.length === 1 && r.data.customers[0].name === 'سارة محمد');
+  r = await admin('GET', '/api/admin/search?q=' + encodeURIComponent('مارجريتا'));
+  check('بحث عام يجد الأصناف', r.data.products.some(x => x.id === 'slice-margherita'));
+  r = await admin('GET', '/api/admin/search?q=' + encodeURIComponent('أحمد'));
+  check('بحث عام يجد الطلبات والعملاء',
+    r.data.orders.some(o => o.id === newOrderId) && r.data.customers.some(c => c.name === 'أحمد محمد'));
+  r = await admin('GET', '/api/admin/search?q=' + encodeURIComponent('بيتزا جبن'));
+  check('بحث عام يجد الأقسام', r.data.categories.some(c => c.id === 'slice-cat-pizza-cheese'));
+  r = await admin('GET', '/api/admin/search');
+  check('بحث عام فارغ بلا نتائج', r.data.orders.length === 0 && r.data.products.length === 0);
+
   const appJs = fs.readFileSync(path.join(root, 'public/app.js'), 'utf8');
   const indexHtml = fs.readFileSync(path.join(root, 'public/index.html'), 'utf8');
   check('واجهة العميل فيها طلب واتساب', appJs.includes('اطلب على واتساب'));
-  check('إدارة بثلاث صفحات فقط في الواجهة',
-    appJs.includes('#/admin/orders') && appJs.includes('#/admin/products') && appJs.includes('#/admin/categories'));
+  check('لوحة إدارة كبيرة بخمس صفحات وشريط جانبي وبحث عام',
+    appJs.includes("'overview', '📊', 'نظرة عامة'") && appJs.includes("'orders', '🧾', 'الطلبات'") &&
+    appJs.includes("'products', '🍽️', 'الأصناف'") && appJs.includes("'categories', '🗂️', 'الأقسام'") &&
+    appJs.includes("'customers', '👥', 'العملاء'") && appJs.includes('admin-side') &&
+    appJs.includes('admin-search') && appJs.includes('نظرة عامة'));
+  check('إدارة: إحصائيات ورسم وأحدث طلبات وأكثر أصناف وعملاء',
+    appJs.includes('مبيعات آخر 7 أيام') && appJs.includes('أحدث الطلبات') &&
+    appJs.includes('أكتر أصناف بتتطلب') && appJs.includes('طلب كزائر'));
+  check('إدارة: حالة سريعة ونسخ وطباعة وسعر سريع ونسخ صنف وفلترة تاريخ',
+    appJs.includes('data-quick-status') && appJs.includes('data-copy-order') &&
+    appJs.includes('data-print-order') && appJs.includes('data-quick-price') &&
+    appJs.includes('data-copy-product') && appJs.includes('ofrom'));
   for (const word of ['كوبون', 'نقاط', 'حجز طاولة', 'مناسبات', 'إحالة', 'تقييمات', 'مفضلة', 'تقارير', 'إعدادات الموقع'])
     check('غياب «' + word + '» من الواجهة', !appJs.includes(word) && !indexHtml.includes(word));
   check('شاشة التحميل باقية', indexHtml.includes('boot-splash') && indexHtml.includes('جارٍ التحميل'));
@@ -278,6 +343,29 @@ try {
     css.includes('html[data-theme="dark"]') && indexHtml.includes('wasaya_theme') && appJs.includes('data-theme-toggle'));
   check('أنيميشن ظهور وصور وطيران للسلة واحترام تقليل الحركة',
     css.includes('.reveal') && css.includes('kenburns') && appJs.includes('flyToCart') && css.includes('prefers-reduced-motion'));
+  check('تأثيرات خفيفة: ضوء بطاقات ونص لامع وشريط متحرك وبنتو وعدّاد وشريط سفلي',
+    css.includes('.spotlight') && css.includes('.shiny-text') && css.includes('.marquee') &&
+    css.includes('.bento') && css.includes('.dock') && css.includes('.glow-border') &&
+    css.includes('.grid-bg') && appJs.includes('runTickers') && appJs.includes('dockHtml'));
+
+  r = await guest('POST', '/api/orders', {
+    customer_name: 'أحمد', phone: '01012345678', address: 'المنصورة',
+    items: [{ product_id: 'slice-pepperoni', qty: 1 }],
+  });
+  check('رفض بيتزا من غير حجم', r.status === 400);
+  r = await guest('POST', '/api/orders', {
+    customer_name: 'أحمد محمد', phone: '01012345678', address: 'المنصورة',
+    items: [{ product_id: 'slice-pepperoni', qty: 1, option_ids: ['slice-pepperoni-s2', 'slice-pepperoni-x6'] }],
+  });
+  check('سعر XL مع إضافة بيبروني صحيح', r.status === 200 && r.data.order.subtotal === 350 && r.data.order.total === 375,
+    JSON.stringify(r.data));
+  r = await admin('GET', '/api/admin/products');
+  const margAdmin = r.data.products.find(p => p.id === 'slice-margherita');
+  r = await admin('PUT', '/api/admin/products/slice-margherita', {
+    name: margAdmin.name, category_id: margAdmin.category_id, desc: margAdmin.desc,
+    price: 121, image: margAdmin.image, options: margAdmin.options,
+  });
+  check('الأدمن يعدّل سعر صنف Slice', r.status === 200 && r.data.product.price === 121, JSON.stringify(r.data));
 
   r = await admin('POST', '/api/auth/logout', {});
   check('خروج الإدارة', r.status === 200);
@@ -295,7 +383,25 @@ try {
   check('جداول القاعدة القديمة لم تُحذف', tables.length === 3);
   const kept = await verify.execute("SELECT COUNT(*) c FROM orders WHERE id='order-old'");
   check('طلب القاعدة القديمة باقٍ', Number(kept.rows[0].c) === 1);
+  const keptItem = await verify.execute("SELECT name_ar, unit_price FROM order_items WHERE id='item-old'");
+  check('بند الطلب القديم باقٍ باسمه وسعره', keptItem.rows[0].name_ar === 'كفتة قديمة' && Number(keptItem.rows[0].unit_price) === 200);
+  const marker = await verify.execute("SELECT value FROM app_meta WHERE key='menu_seed_slice_v1'");
+  check('علامة زرع منيو Slice موجودة', marker.rows.length === 1);
   verify.close();
+  const server2 = spawn('node', ['server.js'], {
+    cwd: root, env: { ...process.env, PORT: String(PORT), DATA_DIR: dataDir, APP_ENV: 'development' },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  try {
+    let boot2 = null;
+    for (let i = 0; i < 60; i++) {
+      try { boot2 = await (await fetch(base + '/api/bootstrap')).json(); break; } catch { await sleep(200); }
+    }
+    const marg2 = boot2?.products.find(p => p.id === 'slice-margherita');
+    check('إعادة التشغيل لا تعيد الزرع وتعديل الأدمن باقٍ',
+      boot2?.products.length === 42 && boot2?.categories.length === 8 && marg2?.price === 121,
+      JSON.stringify({ n: boot2?.products.length, price: marg2?.price }));
+  } finally { server2.kill(); await sleep(300); }
   fs.rmSync(dataDir, { recursive: true, force: true });
 }
 console.log(`\nالنتيجة: ${passed} ناجح، ${failed} فاشل`);

@@ -1,5 +1,5 @@
 'use strict';
-/* وصايه — منيو بسيط وطلب واتساب مسجل في الإدارة.
+/* وصايه — منيو وطلب واتساب مسجل ولوحة إدارة كبيرة.
    الإنتاج: Cloudflare Workers + D1. ويدعم Turso أو SQLite محلي على Node. */
 const http = require('node:http');
 const fs = require('node:fs');
@@ -113,6 +113,7 @@ CREATE TABLE IF NOT EXISTS files(id TEXT PRIMARY KEY, kind TEXT, name TEXT UNIQU
 CREATE INDEX IF NOT EXISTS idx_orders_status ON orders(status, created_at);
 CREATE INDEX IF NOT EXISTS idx_products_cat ON products(category_id, sort);
 CREATE INDEX IF NOT EXISTS idx_items_order ON order_items(order_id);
+CREATE TABLE IF NOT EXISTS app_meta(key TEXT PRIMARY KEY, value TEXT);
 `;
 async function initDb() {
   await db.exec(SCHEMA);
@@ -120,6 +121,7 @@ async function initDb() {
   if (!await db.prepare("SELECT id FROM roles WHERE slug='super_admin'").get())
     await db.prepare('INSERT INTO roles(id,slug,name_ar,name_en,is_system,created_at) VALUES(?,?,?,?,1,?)')
       .run(uid(), 'super_admin', 'المشرف العام', 'Super Admin', now());
+  await seedSliceMenu();
 }
 
 /* ---------------- كلمات المرور والجلسات ---------------- */
@@ -241,7 +243,7 @@ async function productRow(p) {
   const options = await db.prepare(
     'SELECT id,kind,name_ar,price_delta,is_default,sort FROM product_options WHERE product_id=? ORDER BY kind,sort').all(p.id);
   return {
-    id: p.id, category_id: p.category_id, name: p.name_ar, desc: p.desc_ar || '',
+    id: p.id, category_id: p.category_id, name: p.name_ar, name_en: p.name_en || '', desc: p.desc_ar || '',
     price: round2(p.price), image: p.image || '', is_available: !!p.is_available,
     is_featured: !!p.is_featured, is_bestseller: !!p.is_bestseller, is_new: !!p.is_new,
     sort: p.sort || 0, options: options.map(o => ({ ...o, price_delta: round2(o.price_delta), is_default: !!o.is_default })),
@@ -258,28 +260,109 @@ async function menuData(adminView = false) {
     products: await Promise.all(prods.map(productRow)),
   };
 }
-async function seedStarterMenu() {
-  if ((await db.prepare('SELECT COUNT(*) c FROM categories').get()).c) return;
-  const cats = [['مشويات', '🔥'], ['أطباق رئيسية', '🍽️'], ['مشروبات', '🥤']];
-  const items = [
-    [0, 'مشويات مشكلة', 'كفتة وكباب وشيش طاووق مع أرز وسلطة وطحينة.', 320],
-    [0, 'كفتة على الفحم', 'كفتة لحم متبلة مع خبز بلدي وطحينة وسلطة.', 240],
-    [1, 'ملوخية بالفراخ', 'ملوخية خضراء مع فراخ وأرز أبيض.', 180],
-    [1, 'كشري مصري', 'أرز وعدس ومكرونة وصلصة ودقة.', 70],
-    [2, 'عصير برتقال', 'عصير برتقال طبيعي.', 45],
-    [2, 'شاي', 'شاي أحمر.', 15],
-  ];
-  const ids = [];
-  for (let i = 0; i < cats.length; i++) {
-    const id = uid(); ids.push(id);
-    await db.prepare('INSERT INTO categories(id,slug,name_ar,name_en,icon,sort,is_active,created_at) VALUES(?,?,?,?,?,?,1,?)')
-      .run(id, 'cat-' + (i + 1), cats[i][0], '', cats[i][1], i, now());
-  }
-  for (let i = 0; i < items.length; i++) {
-    const [cat, name, desc, price] = items[i];
-    await db.prepare(`INSERT INTO products(id,category_id,name_ar,name_en,desc_ar,desc_en,price,image,is_available,sort,created_at,updated_at)
-      VALUES(?,?,?,?,?,?,?,?,1,?,?,?)`).run(uid(), ids[cat], name, '', desc, '', price, '', i, now(), now());
-  }
+/* منيو Slice الحقيقي — يُزرع مرة واحدة بمفتاح إصدار، وبعده التعديل من لوحة الإدارة فقط.
+   بنود الطلبات القديمة محفوظة باسمها وسعرها داخل البند، فاستبدال الأصناف لا يكسرها. */
+const SLICE_EXTRAS = [
+  ['موتزاريلا', 40], ['رومي', 40], ['شيدر أحمر', 45], ['كيري', 20], ['دجاج', 50],
+  ['تشيكن هوت دوج', 40], ['بيبروني', 50], ['هوت دوج', 40], ['سموكد', 40],
+  ['سجق شرقي', 40], ['لحم مفروم', 60], ['برجر', 60], ['مشروم', 35],
+  ['أطراف موتزاريلا ستيكس', 75],
+];
+/* [المعرف, الاسم, English, المكونات, السعر أو [M,L,XL], الصورة, مميز] */
+const SLICE_MENU = [
+  ['pizza-cheese', 'بيتزا جبن وخضار', '🧀', 'pizza', [
+    ['margherita', 'مارجريتا', 'Margherita', 'صوص بيتزا، موتزاريلا، ريحان', [120, 155, 200], 'https://allorapido77.fr/images/site/pizza-margherita-les-bases.webp', 1],
+    ['four-cheese', 'فور تشيز', 'Four Cheese', 'صوص بيتزا، موتزاريلا، شيدر أحمر، رومي، كيري', [150, 200, 280], 'https://www.fanzypizza.co.uk/images/food/four-cheese.jpg', 0],
+    ['vegetables', 'خضروات', 'Vegetables', 'صوص بيتزا، موتزاريلا، طماطم، فلفل، زيتون كالاماتا، بصل', [120, 155, 200], 'https://www.simplyquinoa.com/wp-content/uploads/2021/04/best-gluten-free-pizza-crust-3.webp', 0],
+    ['mushroom', 'مشروم', 'Mushroom', 'صوص بيتزا، موتزاريلا، مشروم، فلفل، زيتون', [125, 165, 220], 'https://www.wellplated.com/wp-content/uploads/2024/05/Easy-Mushroom-Pizza-Recipe.jpg', 0],
+  ]],
+  ['pizza-chicken', 'بيتزا دجاج', '🍗', 'pizza', [
+    ['chicken-ranch', 'تشيكن رانش', 'Chicken Ranch', 'صوص بيتزا، موتزاريلا، دجاج، فلفل، رانش', [165, 240, 340], 'https://bakingamoment.com/wp-content/uploads/2024/04/IMG_3068-bacon-chicken-ranch-pizza-720x1080.jpg', 1],
+    ['chicken-smoky-ranch', 'تشيكن سموكي رانش', 'Chicken Smoky Ranch', 'صوص بيتزا، موتزاريلا، دجاج، فلفل، رانش مدخن', [165, 240, 340], 'https://cookcraftandcreate.com/wp-content/smush-webp/2025/06/ranch-chicken-cheese-pizza-683x1024.jpg.webp', 0],
+    ['chicken-bbq', 'تشيكن باربكيو', 'Chicken BBQ', 'صوص بيتزا، موتزاريلا، دجاج، فلفل، زيتون، باربكيو', [165, 240, 340], 'https://bakingamoment.com/wp-content/uploads/2024/06/IMG_3443-barbecue-chicken-pizza-720x720.jpg', 0],
+    ['chicken-mayo', 'تشيكن مايو', 'Chicken Mayo', 'صوص بيتزا، موتزاريلا، دجاج، فلفل، مايو حار', [165, 240, 340], 'https://epicchickenrecipes.com/wp-content/uploads/2025/06/ranch_chicken_bacon_pizza_34en8.jpg', 0],
+    ['chicken-supreme', 'تشيكن سوبريم', 'Chicken Supreme', 'صوص بيتزا، موتزاريلا، دجاج، هوت دوج دجاج، رومي مدخن، فلفل، زيتون، مايو حار وماسترد', [180, 290, 380], 'https://cookswithjoy.com/wp-content/uploads/2026/11/Chicken-Bacon-Ranch-Pizza-Recipe3.webp', 0],
+    ['chicken-hotdog', 'تشيكن هوت دوج', 'Chicken Hot Dog', 'صوص بيتزا، موتزاريلا، هوت دوج دجاج، فلفل، زيتون', [130, 180, 240], 'https://www.thedailymeal.com/img/gallery/not-pepperoni-not-ham-add-hot-dogs-to-pizza-for-10x-the-flavor/what-people-on-social-media-say-about-hot-dogs-on-a-pizza-1790279885.jpg', 0],
+  ]],
+  ['pizza-meat', 'بيتزا لحم', '🥩', 'pizza', [
+    ['pepperoni', 'بيبروني', 'Pepperoni', 'صوص بيتزا، موتزاريلا، بيبروني', [150, 200, 300], 'https://a0.pickpik.com/images/296/780/top-view-of-freshly-baked-pepperoni-pizza-with-basil-thumbnail.jpg', 1],
+    ['double-pepperoni', 'دابل بيبروني', 'Double Pepperoni', 'صوص بيتزا، إكسترا موتزاريلا، طبقتين بيبروني', [200, 250, 380], 'https://aisleprompt.com/img/r/78710', 0],
+    ['smoked', 'سموكد', 'Smoked', 'صوص بيتزا، موتزاريلا، بيف ورومي مدخن، فلفل، زيتون', [150, 200, 280], 'https://downtownhouseofpizza.com/wp-content/uploads/2023/10/dhop_meat_lovers-0038.webp', 0],
+    ['hotdog', 'هوت دوج', 'Hot Dog', 'صوص بيتزا، موتزاريلا، هوت دوج، فلفل، زيتون', [130, 180, 240], 'https://www.oetker-professional.de/fileadmin/_processed_/3/a/csm_846657_pizza_hot_dog_1-25-018000_1-39-275046_1-25-017000_rez_e014a448ce.jpg', 0],
+    ['little-italy', 'ليتل إيطالي', 'Little Italy', 'صوص بيتزا، موتزاريلا، سجق شرقي، بيبروني، فلفل', [165, 240, 340], 'https://tastywithlara.com/wp-content/uploads/2025/08/easy-sausage-pizza-recipe-weeknight-dinner-3.webp', 0],
+    ['oriental-sausage', 'سجق شرقي', 'Oriental Sausage', 'صوص بيتزا، موتزاريلا، سجق شرقي، فلفل، زيتون', [155, 225, 310], 'https://tastywithlara.com/wp-content/uploads/2025/08/easy-sausage-pizza-recipe-weeknight-dinner-1.webp', 0],
+    ['bastrami', 'بسطرمة', 'Pastrami', 'صوص بيتزا، موتزاريلا، بسطرمة، فلفل، زيتون', [155, 225, 310], 'https://pepperypizzapoutine.com/wp-content/uploads/2025/12/pizza-meat-lovers-600x600.png', 0],
+    ['supreme', 'سوبريم', 'Supreme', 'صوص بيتزا، موتزاريلا، لحم مفروم، بيبروني، هوت دوج', [190, 295, 390], 'https://pizza0.com/wp-content/uploads/2026/08/meat-lovers.png', 1],
+    ['texas-burger', 'تكساس برجر', 'Texas Burger', 'صوص بيتزا، موتزاريلا، برجر، فلفل، صوص تكساس مدخن', [190, 295, 390], 'https://gordon.pospeed.com/web/image/product.product/13779/image_1024/Meat%20lovers%20pizza?unique=bbf0354', 0],
+  ]],
+  ['pizza-seafood', 'بيتزا سي فود', '🐟', 'pizza', [
+    ['tuna', 'تونة', 'Tuna', 'صوص بيتزا، موتزاريلا، قطع تونة، فلفل، زيتون. ملحوظة: اللارج والإكس لارج ممكن نص ونص ما عدا السي فود', [180, 265, 370], 'https://toptastepizza.co.uk/wp-content/uploads/2024/07/Tuna-pizza.webp', 0],
+  ]],
+  ['slice', 'سلايس', '🍕', 'slice', [
+    ['slice-vegetables', 'سلايس خضروات', 'Vegetables Slice', 'سلايس كبيرة من بيتزا 50 سم: صوص بيتزا، موتزاريلا، طماطم، فلفل، زيتون كالاماتا، بصل', 50, 'https://marketstatics.com/wp-content/uploads/2026/05/131-make-featured-image-clean-simple-on-Summer-Veggie-jpeg.jpg', 0],
+    ['slice-margherita', 'سلايس مارجريتا', 'Margherita Slice', 'سلايس كبيرة من بيتزا 50 سم: صوص بيتزا، موتزاريلا، ريحان', 50, 'https://images.menufans.com/foods/019b4bde846b75418e5810deef50d702/featured/large/pizza-margherita-featured.jpg', 0],
+    ['slice-pepperoni', 'سلايس بيبروني', 'Pepperoni Slice', 'سلايس كبيرة من بيتزا 50 سم: صوص بيتزا، موتزاريلا، بيبروني', 60, 'https://cultivatedcomfort.com/wp-content/uploads/2026/10/featured-148605-768x432.jpg', 0],
+    ['slice-smoked', 'سلايس سموكد', 'Smoked Slice', 'سلايس كبيرة من بيتزا 50 سم: صوص بيتزا، موتزاريلا، بيف ورومي مدخن، فلفل، زيتون', 60, 'https://images.squarespace-cdn.com/content/v1/6745e2de4b100e5b9b9bb8dd/56f8296f-91d0-4fa3-a3db-22e844b8c58c/karolina-grabowska-oW-AyK_q43c-unsplash.jpg', 0],
+    ['slice-hotdog', 'سلايس هوت دوج', 'Hot Dog Slice', 'سلايس كبيرة من بيتزا 50 سم: صوص بيتزا، موتزاريلا، هوت دوج، فلفل، زيتون', 60, 'https://images.deliveryhero.io/image/talabat/MenuItems/1a03ff0f658d46b48f3996a0a5327d4c637775478905205397.jpg', 0],
+    ['slice-chicken-hotdog', 'سلايس تشيكن هوت دوج', 'Chicken Hot Dog Slice', 'سلايس كبيرة من بيتزا 50 سم: صوص بيتزا، موتزاريلا، هوت دوج دجاج، فلفل، زيتون', 60, 'https://geekspin.co/wp-content/uploads/2024/08/ivan-torres-MQUqbmszGGM-unsplash-e1723044842573.jpg', 0],
+    ['slice-bastrami', 'سلايس بسطرمة', 'Pastrami Slice', 'سلايس كبيرة من بيتزا 50 سم: صوص بيتزا، موتزاريلا، بسطرمة، فلفل، زيتون', 60, 'https://toughmudder.ph/wp-content/uploads/2020/05/louis-hansel-shotsoflouis-RERm30c8jbY-unsplash-scaled.jpg', 0],
+    ['slice-chicken-ranch', 'سلايس تشيكن رانش', 'Chicken Ranch Slice', 'سلايس كبيرة من بيتزا 50 سم: صوص بيتزا، موتزاريلا، دجاج، فلفل، رانش', 65, 'https://www.theoutdoors.nl/wp-content/uploads/2021/09/hello-i-m-nik-J_-p8jmKf-A-unsplash-scaled.jpg', 0],
+    ['slice-chicken-smoky-ranch', 'سلايس تشيكن سموكي رانش', 'Chicken Smoky Ranch Slice', 'سلايس كبيرة من بيتزا 50 سم: صوص بيتزا، موتزاريلا، دجاج، فلفل، رانش مدخن', 65, 'https://i0.wp.com/therepurposinglife.com/wp-content/uploads/2021/04/blake-wisz-0.jpg?fit=1200%2C675&ssl=1', 0],
+    ['slice-chicken-bbq', 'سلايس تشيكن باربكيو', 'Chicken BBQ Slice', 'سلايس كبيرة من بيتزا 50 سم: صوص بيتزا، موتزاريلا، دجاج، فلفل، زيتون، باربكيو', 65, 'https://louiserecipes.com/wp-content/uploads/2026/06/bbq-chicken-pizza-768x960.webp', 0],
+    ['slice-chicken-mayo', 'سلايس تشيكن مايو', 'Chicken Mayo Slice', 'سلايس كبيرة من بيتزا 50 سم: صوص بيتزا، موتزاريلا، دجاج، فلفل، مايو حار', 65, 'https://etownian.com/wp-content/uploads/2025/04/Recipe-Review-Photo-Courtesy-of-Aurelien-Lemasson-Theobald-on-Unsplash-scaled.jpg', 0],
+  ]],
+  ['calzone', 'كالزوني', '🥟', 'calzone', [
+    ['calzone-hotdog', 'كالزوني هوت دوج', 'Hot Dog Calzone', 'صوص بيتزا، موتزاريلا، هوت دوج، فلفل، زيتون', 95, 'https://www.tastequick.com/wp-content/uploads/2026/12/easy-air-fryer-calzones-zoom-2-QUNRi.webp', 0],
+    ['calzone-chicken-hotdog', 'كالزوني تشيكن هوت دوج', 'Chicken Hot Dog Calzone', 'صوص بيتزا، موتزاريلا، هوت دوج دجاج، فلفل، زيتون', 95, 'https://eatkaro.com/images/cat_calzones_1791252571834.jpg', 0],
+    ['calzone-four-cheese', 'كالزوني فور تشيز', 'Four Cheese Calzone', 'صوص بيتزا، موتزاريلا، شيدر أحمر، رومي، كيري', 100, 'https://cookingwithblog.com/wp-content/uploads/2025/10/Italian-Calzone.png', 0],
+    ['calzone-sausage', 'كالزوني سجق شرقي', 'Oriental Sausage Calzone', 'صوص بيتزا، موتزاريلا، سجق شرقي، فلفل، زيتون', 110, 'https://www.happyfoodstube.com/wp-content/uploads/2016/03/homemade-calzone-pizza.jpg', 0],
+    ['calzone-pepperoni', 'كالزوني بيبروني', 'Pepperoni Calzone', 'صوص بيتزا، موتزاريلا، بيبروني', 115, 'https://townsquare.media/site/657/files/2022/11/attachment-freddy-g-6eAfaHjqThk-unsplash.jpg?w=980&q=75', 0],
+    ['calzone-chicken', 'كالزوني تشيكن', 'Chicken Calzone', 'موتزاريلا، دجاج، فلفل، وصوص من اختيارك', 130, 'https://images.squarespace-cdn.com/content/v1/63d5a993508f3046c416bd60/1675304814192-O3G3C9CM74OWYEDNZK2G/roberto-valdivia-rcUw6b4iYe0-unsplash.jpg?format=2500w', 0],
+    ['calzone-minced-meat', 'كالزوني لحم مفروم', 'Minced Meat Calzone', 'صوص بيتزا، موتزاريلا، لحم مفروم، فلفل، زيتون', 140, 'https://www.bellaserapizza.com/wp-content/uploads/sites/2408/2026/06/bahareh-moradian-6jOG00umfag-unsplash-1024x683.jpg', 0],
+  ]],
+  ['desserts', 'حلويات', '🍫', 'dessert', [
+    ['chocolate-pizza', 'شوكليت بيتزا', 'Chocolate Pizza', 'بيتزا حلوة بصوص الشوكولاتة', [130, 180, 240], 'https://www.dishbydish.net/wp-content/uploads/Chocolate-Dessert-Pizza-Gluten-Free-Vegan_Final1-scaled.jpg', 0],
+    ['chocolate-calzone', 'شوكليت كالزوني', 'Chocolate Calzone', 'كالزوني حلو بصوص الشوكولاتة', 75, 'https://www.recipesbyeloise.com/wp-content/uploads/2026/06/fxfj4g9uvghl7n32cyao.webp', 0],
+    ['chocolate-slice', 'شوكليت سلايس', 'Chocolate Slice', 'سلايس حلوة بصوص الشوكولاتة', 50, 'https://www.bauck.de/shop/media/webcrossing/recipes/recipe/cache/74417aba71764e0398011a536400b1c6/Schokoladen_Pizza_mit_Beeren_PizzateigGF_4_.jpg', 0],
+  ]],
+  ['extras-fries', 'إضافات وبطاطس', '🍟', 'side', [
+    ['fries', 'بطاطس', 'Fries', 'بطاطس مقلية ذهبية', 35, 'https://images.deliveryhero.io/image/global-menu-service/HS_SA/vendor/167163/product/88815323/cda94ab2-44ae-4e16-b4cc-e702f017edea.jpg?width=1440&quality=75&webp=true', 0],
+  ]],
+];
+async function seedSliceMenu() {
+  const marker = await db.prepare("SELECT value FROM app_meta WHERE key='menu_seed_slice_v1'").get();
+  if (marker) return;
+  await withTx(async () => {
+    await db.prepare('DELETE FROM product_options').run();
+    await db.prepare('DELETE FROM products').run();
+    await db.prepare('DELETE FROM categories').run();
+    for (let ci = 0; ci < SLICE_MENU.length; ci++) {
+      const [slug, catName, icon, kind, items] = SLICE_MENU[ci];
+      const catId = 'slice-cat-' + slug;
+      await db.prepare('INSERT INTO categories(id,slug,name_ar,name_en,icon,sort,is_active,created_at) VALUES(?,?,?,?,?,?,1,?)')
+        .run(catId, 'slice-' + slug, catName, '', icon, ci, now());
+      for (let ii = 0; ii < items.length; ii++) {
+        const [id, name, nameEn, desc, price, image, featured] = items[ii];
+        const pid = 'slice-' + id;
+        const base = Array.isArray(price) ? price[0] : price;
+        await db.prepare(`INSERT INTO products(id,category_id,name_ar,name_en,desc_ar,desc_en,price,image,is_available,is_featured,sort,created_at,updated_at)
+          VALUES(?,?,?,?,?,?,?,?,1,?,?,?,?)`)
+          .run(pid, catId, name, nameEn, desc, '', base, image, featured, ii, now(), now());
+        let sort = 0;
+        if (Array.isArray(price)) {
+          const sizes = [['وسط M', 0], ['لارج L', price[1] - price[0]], ['إكس لارج XL', price[2] - price[0]]];
+          for (let si = 0; si < sizes.length; si++)
+            await db.prepare('INSERT INTO product_options(id,product_id,kind,name_ar,name_en,price_delta,is_default,sort) VALUES(?,?,?,?,?,?,?,?)')
+              .run(pid + '-s' + si, pid, 'size', sizes[si][0], '', sizes[si][1], si === 0 ? 1 : 0, sort++);
+        }
+        if (kind === 'pizza' || kind === 'slice' || kind === 'calzone')
+          for (let xi = 0; xi < SLICE_EXTRAS.length; xi++)
+            await db.prepare('INSERT INTO product_options(id,product_id,kind,name_ar,name_en,price_delta,is_default,sort) VALUES(?,?,?,?,?,?,0,?)')
+              .run(pid + '-x' + xi, pid, 'extra', SLICE_EXTRAS[xi][0], '', SLICE_EXTRAS[xi][1], sort++);
+      }
+    }
+    await db.prepare("INSERT INTO app_meta(key,value) VALUES('menu_seed_slice_v1',?)").run(now());
+  });
 }
 
 /* ---------------- الطلبات ---------------- */
@@ -322,6 +405,8 @@ async function priceItems(items) {
       chosen.push({ id: o.id, kind: o.kind, name_ar: o.name_ar, price_delta: round2(o.price_delta) });
     }
     if (sizeCount > 1) bad('اختر حجمًا واحدًا لصنف «' + p.name_ar + '»');
+    const hasSizes = await db.prepare("SELECT COUNT(*) c FROM product_options WHERE product_id=? AND kind='size'").get(p.id);
+    if (hasSizes.c && sizeCount !== 1) bad('اختر حجم «' + p.name_ar + '» أولًا');
     if (unit < 0) bad('سعر غير صحيح لصنف «' + p.name_ar + '»');
     const lineTotal = round2(unit * qty);
     subtotal = round2(subtotal + lineTotal);
@@ -400,7 +485,6 @@ R('POST', '/api/setup', async (req, res, { body, send }) => {
     .run(id, name, email, phone || null, await hashPassword(body.password), now());
   const role = await db.prepare("SELECT id FROM roles WHERE slug='super_admin'").get();
   await db.prepare('INSERT INTO user_roles(user_id,role_id) VALUES(?,?)').run(id, role.id);
-  if (body.starter_menu !== false) await seedStarterMenu();
   await createSession(res, id, req);
   send({ ok: true, admin: publicAdmin(await db.prepare('SELECT * FROM users WHERE id=?').get(id)) });
 });
@@ -529,6 +613,143 @@ R('POST', '/api/orders', async (req, res, { body, send }) => {
   });
 });
 
+
+/* إدارة: نظرة عامة وعملاء وبحث عام — قراءة من البيانات الحقيقية فقط. */
+function cairoDate(value) {
+  const d = value ? new Date(value) : new Date();
+  if (Number.isNaN(d.getTime())) return '';
+  try {
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Africa/Cairo', year: 'numeric', month: '2-digit', day: '2-digit',
+    }).format(d);
+  } catch { return d.toISOString().slice(0, 10); }
+}
+function shiftDate(dateStr, days) {
+  const d = new Date(dateStr + 'T12:00:00Z');
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
+}
+const isCancelled = o => o.status === 'cancelled';
+const isNewOrder = o => ['new', 'reviewing'].includes(o.status);
+async function adminOverview() {
+  const orders = await db.prepare('SELECT * FROM orders ORDER BY created_at DESC').all();
+  const items = await db.prepare(
+    'SELECT i.name_ar, i.qty, i.line_total, o.status FROM order_items i JOIN orders o ON o.id=i.order_id').all();
+  const today = cairoDate();
+  const month = today.slice(0, 7);
+  const live = orders.filter(o => !isCancelled(o));
+  const todayOrders = orders.filter(o => cairoDate(o.created_at) === today);
+  const sum = list => round2(list.reduce((a, o) => a + num(o.total), 0));
+  const days = [];
+  for (let i = 6; i >= 0; i--) {
+    const date = shiftDate(today, -i);
+    const dayOrders = live.filter(o => cairoDate(o.created_at) === date);
+    days.push({
+      date,
+      label: new Intl.DateTimeFormat('ar-EG', { weekday: 'short', timeZone: 'UTC' })
+        .format(new Date(date + 'T12:00:00Z')),
+      orders: dayOrders.length,
+      sales: sum(dayOrders),
+    });
+  }
+  const topMap = new Map();
+  for (const i of items) {
+    if (i.status === 'cancelled') continue;
+    const cur = topMap.get(i.name_ar) || { name: i.name_ar, qty: 0, total: 0 };
+    cur.qty += num(i.qty); cur.total = round2(cur.total + num(i.line_total));
+    topMap.set(i.name_ar, cur);
+  }
+  const menu = await menuData(true);
+  const customers = await adminCustomers('');
+  return {
+    stats: {
+      orders_today: todayOrders.length,
+      new_orders: orders.filter(isNewOrder).length,
+      sales_today: sum(todayOrders.filter(o => !isCancelled(o))),
+      sales_month: sum(live.filter(o => cairoDate(o.created_at).startsWith(month))),
+      orders_total: orders.length,
+      products: menu.products.length,
+      products_visible: menu.products.filter(p => p.is_available).length,
+      categories: menu.categories.length,
+      customers: customers.length,
+    },
+    last7: days,
+    recent_orders: await Promise.all(orders.slice(0, 8).map(orderRow)),
+    top_products: [...topMap.values()].sort((a, b) => b.qty - a.qty || b.total - a.total).slice(0, 8),
+  };
+}
+async function adminCustomers(q) {
+  const users = await db.prepare(`SELECT u.* FROM users u WHERE u.deleted_at IS NULL AND NOT EXISTS (
+    SELECT 1 FROM user_roles ur JOIN roles r ON r.id=ur.role_id
+    WHERE ur.user_id=u.id AND r.slug IN ('super_admin','owner','admin'))`).all();
+  const orders = await db.prepare('SELECT * FROM orders ORDER BY created_at DESC').all();
+  const byKey = new Map();
+  const keyFor = (userId, phone, name) =>
+    userId ? 'u:' + userId : 'p:' + (cleanPhone(phone).replace(/\D/g, '') || str(name, 80).toLowerCase());
+  for (const u of users) {
+    byKey.set(keyFor(u.id), {
+      id: u.id, name: u.name || '', phone: u.phone || '', email: u.email || '',
+      address: u.address || '', registered: true, orders_count: 0, total_spent: 0, last_order_at: null,
+    });
+  }
+  for (const o of orders) {
+    let key = o.user_id && byKey.has('u:' + o.user_id) ? 'u:' + o.user_id : null;
+    if (!key) {
+      const phoneKey = 'p:' + cleanPhone(o.phone).replace(/\D/g, '');
+      const account = [...byKey.values()].find(c => c.registered &&
+        cleanPhone(c.phone).replace(/\D/g, '') &&
+        cleanPhone(c.phone).replace(/\D/g, '') === cleanPhone(o.phone).replace(/\D/g, ''));
+      key = account ? 'u:' + account.id : phoneKey;
+    }
+    if (!byKey.has(key)) {
+      byKey.set(key, {
+        id: key, name: o.customer_name || '', phone: o.phone || '', email: o.email || '',
+        address: o.address || '', registered: false, orders_count: 0, total_spent: 0, last_order_at: null,
+      });
+    }
+    const c = byKey.get(key);
+    if (!c.name) c.name = o.customer_name || '';
+    if (!c.phone) c.phone = o.phone || '';
+    if (!c.address) c.address = o.address || '';
+    c.orders_count++;
+    if (!isCancelled(o)) c.total_spent = round2(c.total_spent + num(o.total));
+    if (!c.last_order_at || o.created_at > c.last_order_at) c.last_order_at = o.created_at;
+  }
+  let list = [...byKey.values()].sort((a, b) =>
+    String(b.last_order_at || '').localeCompare(String(a.last_order_at || '')) || b.orders_count - a.orders_count);
+  const t = str(q, 100).toLowerCase();
+  if (t) list = list.filter(c => (c.name + ' ' + c.phone + ' ' + c.email).toLowerCase().includes(t));
+  return list;
+}
+R('GET', '/api/admin/overview', async (req, res, { send }) => {
+  const admin = await requireAdmin(req);
+  if (!rateLimit('admin-overview:' + admin.id, 180, 60e3))
+    throw new ApiError(429, 'طلبات كتير، استنى لحظة');
+  send(await adminOverview());
+});
+R('GET', '/api/admin/customers', async (req, res, { query, send }) => {
+  const admin = await requireAdmin(req);
+  if (!rateLimit('admin-customers:' + admin.id, 180, 60e3))
+    throw new ApiError(429, 'طلبات كتير، استنى لحظة');
+  send({ customers: await adminCustomers(query.q || '') });
+});
+R('GET', '/api/admin/search', async (req, res, { query, send }) => {
+  const admin = await requireAdmin(req);
+  if (!rateLimit('admin-search:' + admin.id, 240, 60e3))
+    throw new ApiError(429, 'طلبات كتير، استنى لحظة');
+  const t = str(query.q, 100).toLowerCase();
+  if (!t) return send({ orders: [], products: [], categories: [], customers: [] });
+  const menu = await menuData(true);
+  const orderRows = (await db.prepare('SELECT * FROM orders ORDER BY created_at DESC LIMIT 300').all())
+    .filter(o => (o.code + ' ' + o.customer_name + ' ' + o.phone).toLowerCase().includes(t)).slice(0, 8);
+  send({
+    orders: await Promise.all(orderRows.map(orderRow)),
+    products: menu.products.filter(p => (p.name + ' ' + p.desc).toLowerCase().includes(t)).slice(0, 8),
+    categories: menu.categories.filter(c => c.name.toLowerCase().includes(t)).slice(0, 8),
+    customers: (await adminCustomers(t)).slice(0, 8),
+  });
+});
+
 /* إدارة: طلبات */
 R('GET', '/api/admin/orders', async (req, res, { query, send }) => {
   await requireAdmin(req);
@@ -540,6 +761,8 @@ R('GET', '/api/admin/orders', async (req, res, { query, send }) => {
     const t = str(query.q, 100).toLowerCase();
     rows = rows.filter(o => (o.code + ' ' + o.customer_name + ' ' + o.phone).toLowerCase().includes(t));
   }
+  if (query.from) rows = rows.filter(o => cairoDate(o.created_at) >= str(query.from, 10));
+  if (query.to) rows = rows.filter(o => cairoDate(o.created_at) <= str(query.to, 10));
   send({ orders: await Promise.all(rows.map(orderRow)) });
 });
 R('GET', '/api/admin/orders/:id', async (req, res, { params, send }) => {

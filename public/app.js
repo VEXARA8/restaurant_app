@@ -1,5 +1,5 @@
 'use strict';
-/* وصايه — رئيسية ومنيو وسلة وحساب وطلب واتساب، وإدارة بسيطة. */
+/* وصايه — رئيسية ومنيو وسلة وحساب وطلب واتساب، ولوحة إدارة كبيرة. */
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -52,9 +52,11 @@ let customer = {};
 try { customer = JSON.parse(localStorage.getItem('wasaya_customer') || '{}'); } catch { customer = {}; }
 let activeCat = 'all';
 let searchText = '';
-let adminTab = 'orders';
-let adminData = { orders: [], categories: [], products: [] };
-let orderFilter = { q: '', status: '' };
+let adminTab = 'overview';
+let adminData = { orders: [], categories: [], products: [], customers: [], overview: null };
+let orderFilter = { q: '', status: '', from: '', to: '' };
+let productFilter = { q: '', category: '', status: '' };
+let customerSearch = '';
 let knownNewOrders = null;
 let pollTimer = null;
 
@@ -123,10 +125,37 @@ function observeReveals(root = document) {
     if (revealObs) revealObs.observe(el); else el.classList.add('in');
   });
 }
+/* بطاقات يتبعها ضوء خفيف مع المؤشر */
+document.addEventListener('pointermove', e => {
+  const card = e.target.closest?.('.spotlight');
+  if (!card) return;
+  const r = card.getBoundingClientRect();
+  card.style.setProperty('--mx', ((e.clientX - r.left) / r.width * 100) + '%');
+  card.style.setProperty('--my', ((e.clientY - r.top) / r.height * 100) + '%');
+});
+/* عدّاد أرقام متحرك للإحصائيات */
+function runTickers(root = document) {
+  $$('[data-ticker]', root).forEach(el => {
+    const target = Number(el.dataset.ticker || 0);
+    const suffix = el.dataset.suffix || '';
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches || !target) {
+      el.textContent = target.toLocaleString('ar-EG') + suffix; return;
+    }
+    const start = performance.now(), dur = 1100;
+    const step = t => {
+      const k = Math.min(1, (t - start) / dur);
+      const eased = 1 - Math.pow(1 - k, 3);
+      el.textContent = Math.round(target * eased).toLocaleString('ar-EG') + suffix;
+      if (k < 1) requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
+  });
+}
 function pageIn() {
   const app = $('#app');
   app.classList.remove('page-in'); void app.offsetWidth; app.classList.add('page-in');
   observeReveals(app);
+  runTickers(app);
   window.scrollTo({ top: 0 });
 }
 
@@ -197,9 +226,19 @@ function footerHtml() {
     <a href="#/menu">المنيو</a> · <a href="#/account">حسابي</a></p>
   </div>`;
 }
+function dockHtml(active) {
+  const item = (hash, icon, label, key, extra = '') =>
+    `<a class="dock-item ${active === key ? 'on' : ''}" href="${hash}"><span>${icon}</span><small>${label}</small>${extra}</a>`;
+  return `<nav class="dock" aria-label="تنقل سريع">
+    ${item('#/', '🏠', 'الرئيسية', 'home')}
+    ${item('#/menu', '🍽️', 'المنيو', 'menu')}
+    ${item('#/cart', '🛒', 'السلة', 'cart', '<b class="cart-badge dock-badge" data-cart-count hidden>0</b>')}
+    ${boot.customer ? item('#/account', '👤', 'حسابي', 'account') : item('#/login', '👋', 'دخول', 'login')}
+  </nav>`;
+}
 function shell(active) {
   $('#header').innerHTML = headerHtml(active);
-  $('#footer').innerHTML = footerHtml();
+  $('#footer').innerHTML = footerHtml() + dockHtml(active);
   updateCartBadges();
   renderCartBar();
 }
@@ -225,26 +264,49 @@ function renderHome() {
   const hero = heroProduct();
   const featured = featuredProducts();
   $('#app').innerHTML = `
-  <section class="hero-home">
+  <section class="hero-home grid-bg">
     <div class="wrap hero-grid">
       <div class="hero-copy">
         <span class="open-badge ${r.open_now ? 'open' : 'closed'} reveal">${r.open_now ? '● مفتوح دلوقتي' : '● مقفول دلوقتي'} · ${esc(r.hours)}</span>
-        <h1 class="hero-title">${words('أكل سخن يوصلك لباب البيت')}</h1>
+        <h1 class="hero-title shiny-text">${words('أكل سخن يوصلك لباب البيت')}</h1>
         <p class="hero-sub reveal" style="--d:.35s">اختار من المنيو، أكّد طلبك، وهيوصلك للمحل على واتساب على طول.</p>
         <div class="hero-cta reveal" style="--d:.5s">
           <a class="btn big" href="#/menu">اطلب دلوقتي</a>
           <a class="btn big wa" href="https://wa.me/${waNumber(r.whatsapp)}" target="_blank" rel="noopener">واتساب المحل</a>
         </div>
         <div class="hero-stats reveal" style="--d:.65s">
-          <span><b>${boot.products.length}</b> صنف</span>
-          <span><b>${boot.categories.length}</b> قسم</span>
+          <span><b data-ticker="${boot.products.length}">0</b> صنف</span>
+          <span><b data-ticker="${boot.categories.length}">0</b> قسم</span>
           <span>توصيل <b>${money(r.deliveryFee)}</b></span>
         </div>
       </div>
-      <div class="hero-media reveal" style="--d:.2s">
+      <div class="hero-media reveal glow-border" style="--d:.2s">
         ${hero && hero.image ? `<img src="${esc(hero.image)}" alt="${esc(hero.name)}" onerror="this.remove()">` : '<div class="hero-emoji">🍽️</div>'}
         ${hero ? `<a class="hero-card" href="#/menu"><b>${esc(hero.name)}</b><span>${money(hero.price)}</span></a>` : ''}
       </div>
+    </div>
+  </section>
+  <div class="marquee" aria-hidden="true"><div class="marquee-track">
+    ${[...boot.categories, ...boot.categories].map(c =>
+      `<span>${esc(c.icon || '🍽️')} ${esc(c.name)}</span>`).join('')}
+  </div></div>
+  <section class="wrap section">
+    <div class="bento">
+      <a class="bento-card spotlight reveal bento-wide" href="#/menu">
+        <span class="bento-icon">🔥</span><b>منيو كامل بصور وأسعار واضحة</b>
+        <p>${boot.products.length} صنف في ${boot.categories.length} قسم، اختار على مهلك.</p></a>
+      <div class="bento-card spotlight reveal" style="--d:.08s">
+        <span class="bento-icon">${r.open_now ? '🟢' : '🔴'}</span><b>${r.open_now ? 'مفتوح دلوقتي' : 'مقفول دلوقتي'}</b>
+        <p>${esc(r.hours)}</p></div>
+      <div class="bento-card spotlight reveal" style="--d:.16s">
+        <span class="bento-icon">🛵</span><b>توصيل ${money(r.deliveryFee)}</b>
+        <p>رسوم ثابتة وواضحة قبل ما تطلب.</p></div>
+      <a class="bento-card spotlight reveal" style="--d:.24s" href="${boot.customer ? '#/account' : '#/register'}">
+        <span class="bento-icon">👤</span><b>${boot.customer ? 'حسابك وطلباتك' : 'اعمل حسابك'}</b>
+        <p>بياناتك جاهزة وطلباتك محفوظة وإعادة الطلب بضغطة.</p></a>
+      <a class="bento-card spotlight reveal glow-border" style="--d:.32s" href="https://wa.me/${waNumber(r.whatsapp)}" target="_blank" rel="noopener">
+        <span class="bento-icon">💬</span><b>طلبك يوصل واتساب</b>
+        <p>بيتسجل عند المحل وبيوصله برسالة جاهزة برقم الطلب.</p></a>
     </div>
   </section>
   <section class="wrap section">
@@ -252,7 +314,7 @@ function renderHome() {
     <div class="cat-grid">${boot.categories.map((c, i) => {
       const img = boot.products.find(p => p.category_id === c.id && p.image)?.image;
       const count = boot.products.filter(p => p.category_id === c.id).length;
-      return `<button class="cat-card reveal" style="--d:${(i % 6) * 0.07}s" data-home-cat="${esc(c.id)}">
+      return `<button class="cat-card spotlight reveal" style="--d:${(i % 6) * 0.07}s" data-home-cat="${esc(c.id)}">
         ${img ? `<img src="${esc(img)}" alt="" loading="lazy" onerror="this.remove()">` : `<span class="cat-emoji">${esc(c.icon || '🍽️')}</span>`}
         <b>${esc(c.name)}</b><small>${count} صنف</small></button>`;
     }).join('')}</div>
@@ -264,13 +326,13 @@ function renderHome() {
   <section class="wrap section">
     <div class="sec-head reveal"><h2>إزاي تطلب؟</h2></div>
     <div class="steps">
-      <div class="step reveal"><span>1</span><b>اختار أكلك</b><p>تصفح المنيو وحط اللي يعجبك في السلة.</p></div>
-      <div class="step reveal" style="--d:.12s"><span>2</span><b>أكّد بياناتك</b><p>الاسم والهاتف والعنوان، أو سجّل دخولك وبياناتك جاهزة.</p></div>
-      <div class="step reveal" style="--d:.24s"><span>3</span><b>ابعت على واتساب</b><p>طلبك بيتسجل عند المحل وبيوصله على واتساب.</p></div>
+      <div class="step spotlight reveal"><span>1</span><b>اختار أكلك</b><p>تصفح المنيو وحط اللي يعجبك في السلة.</p></div>
+      <div class="step spotlight reveal" style="--d:.12s"><span>2</span><b>أكّد بياناتك</b><p>الاسم والهاتف والعنوان، أو سجّل دخولك وبياناتك جاهزة.</p></div>
+      <div class="step spotlight reveal" style="--d:.24s"><span>3</span><b>ابعت على واتساب</b><p>طلبك بيتسجل عند المحل وبيوصله على واتساب.</p></div>
     </div>
   </section>
   <section class="wrap section">
-    <div class="contact-card reveal">
+    <div class="contact-card spotlight reveal">
       <div><h2>كلمنا في أي وقت</h2><p>${esc(r.hours)}</p></div>
       <div class="hero-cta">
         <a class="btn" href="tel:${esc(r.phone)}">اتصال ${esc(r.phone)}</a>
@@ -336,7 +398,7 @@ function renderSections() {
 function qtyInCart(productId) { return cart.filter(i => i.product_id === productId).reduce((s, i) => s + i.qty, 0); }
 function cardHtml(p, i = 0) {
   const q = qtyInCart(p.id);
-  return `<article class="card reveal" style="--d:${(i % 8) * 0.06}s">
+  return `<article class="card spotlight reveal" style="--d:${(i % 8) * 0.06}s">
     <div class="card-media" data-open-product="${esc(p.id)}">
       ${p.image ? `<img class="card-img" src="${esc(p.image)}" alt="${esc(p.name)}" loading="lazy" onerror="this.remove()">` : '<div class="card-noimg">🍽️</div>'}
       ${badgeHtml(p)}
@@ -646,22 +708,31 @@ function renderSetup() {
     }
   };
 }
+const ADMIN_TABS = [
+  ['overview', '📊', 'نظرة عامة'],
+  ['orders', '🧾', 'الطلبات'],
+  ['products', '🍽️', 'الأصناف'],
+  ['categories', '🗂️', 'الأقسام'],
+  ['customers', '👥', 'العملاء'],
+];
 async function renderAdmin() {
   $('#floating-cart').hidden = true;
   $('#header').innerHTML = `<div class="wrap head-in">
     <a class="brand" href="#/"><img src="/icon.svg" alt="" width="34" height="34"><span>${esc(boot.restaurant.name)}</span></a>
+    <span class="admin-chip">لوحة الإدارة</span>
     <div class="head-meta"><a href="#/">الرئيسية</a><a href="#/menu">المنيو</a>
       <button class="icon-btn" data-theme-toggle aria-label="الوضع الليلي">${theme() === 'dark' ? '☀️' : '🌙'}</button>
       ${boot.admin ? '<button class="link-btn" id="logout">خروج</button>' : ''}</div></div>`;
   $('#footer').innerHTML = '';
   if (!boot.admin) {
-    $('#app').innerHTML = `<div class="wrap narrow"><div class="panel reveal in">
-      <h1>دخول الإدارة</h1>
+    $('#app').innerHTML = `<div class="wrap narrow"><div class="panel spotlight reveal in">
+      <div class="big-emoji center">🔐</div>
+      <h1 class="center">دخول الإدارة</h1>
       <form id="login-form">
         <label class="field">البريد أو رقم الهاتف<input name="identifier" required autocomplete="username"></label>
         <label class="field">كلمة المرور<input name="password" type="password" required autocomplete="current-password"></label>
         <p class="form-error" id="login-error" hidden></p>
-        <button class="btn grow">دخول</button>
+        <button class="btn grow big">دخول</button>
       </form></div></div>`;
     $('#login-form').onsubmit = async e => {
       e.preventDefault();
@@ -675,124 +746,377 @@ async function renderAdmin() {
     };
     return;
   }
-  const tab = (location.hash.split('/')[2] || 'orders');
-  adminTab = ['orders', 'products', 'categories'].includes(tab) ? tab : 'orders';
-  $('#app').innerHTML = `<div class="wrap">
-    <div class="admin-head"><h1>الإدارة</h1><span class="muted">${esc(boot.admin.name || '')}</span></div>
-    <nav class="tabs">
-      <a class="${adminTab === 'orders' ? 'on' : ''}" href="#/admin/orders">الطلبات <b id="new-badge"></b></a>
-      <a class="${adminTab === 'products' ? 'on' : ''}" href="#/admin/products">الأصناف</a>
-      <a class="${adminTab === 'categories' ? 'on' : ''}" href="#/admin/categories">الأقسام</a>
+  const tab = (location.hash.split('/')[2] || 'overview');
+  adminTab = ADMIN_TABS.some(([k]) => k === tab) ? tab : 'overview';
+  const nav = ADMIN_TABS.map(([k, icon, label]) =>
+    `<a class="side-link ${adminTab === k ? 'on' : ''}" href="#/admin/${k}">
+       <span>${icon}</span>${label}${k === 'orders' ? ' <b class="new-badge" data-new-badge></b>' : ''}</a>`).join('');
+  $('#app').innerHTML = `<div class="admin-layout">
+    <aside class="admin-side">
+      <div class="side-brand"><img src="/icon.svg" alt="" width="42" height="42">
+        <div><b>${esc(boot.restaurant.name)}</b><small>${esc(boot.admin.name || 'الإدارة')}</small></div></div>
+      <nav class="side-nav">${nav}</nav>
+      <div class="side-foot">
+        <a href="#/menu">🍽️ شوف المنيو</a>
+        <a href="https://wa.me/${waNumber(boot.restaurant.whatsapp)}" target="_blank" rel="noopener">💬 واتساب المحل</a>
+      </div>
+    </aside>
+    <section class="admin-main">
+      <div class="admin-top">
+        <h1 class="shiny-text">${ADMIN_TABS.find(([k]) => k === adminTab)[2]}</h1>
+        <div class="global-search">
+          <input id="admin-search" class="search" type="search" placeholder="🔎 ابحث في الطلبات والأصناف والعملاء…" aria-label="بحث عام في الإدارة">
+          <div id="admin-search-results" class="search-results" hidden></div>
+        </div>
+      </div>
+      <div id="admin-body"><p class="empty">جارٍ التحميل…</p></div>
+    </section>
+    <nav class="dock admin-dock" aria-label="تنقل الإدارة">
+      ${ADMIN_TABS.map(([k, icon, label]) =>
+        `<a class="dock-item ${adminTab === k ? 'on' : ''}" href="#/admin/${k}"><span>${icon}</span><small>${label}</small>${
+          k === 'orders' ? '<b class="cart-badge dock-badge" data-new-badge hidden></b>' : ''}</a>`).join('')}
     </nav>
-    <div id="admin-body"><p class="empty">جارٍ التحميل…</p></div>
   </div>`;
   const lo = $('#logout');
   if (lo) lo.onclick = async () => {
     await api('/api/auth/logout', { method: 'POST', body: {} }).catch(() => {});
     boot.admin = null; location.hash = '#/'; route();
   };
+  bindAdminSearch();
   try {
-    if (adminTab === 'orders') await loadOrders(true);
+    if (adminTab === 'overview') await loadOverview();
+    else if (adminTab === 'orders') await loadOrders(true);
+    else if (adminTab === 'customers') await loadCustomers();
     else {
       adminData = { ...adminData, ...(await api('/api/admin/products')) };
       if (adminTab === 'products') renderAdminProducts(); else renderAdminCategories();
     }
   } catch (ex) {
     if (/سجّل/.test(ex.message)) { boot.admin = null; return renderAdmin(); }
-    $('#admin-body').innerHTML = `<p class="empty">${esc(ex.message)}</p>`;
+    const body = $('#admin-body');
+    if (body) body.innerHTML = `<p class="empty">${esc(ex.message)}</p>`;
   }
   pollTimer = setInterval(pollNewOrders, 20000);
+}
+function setNewBadges(count) {
+  $$('[data-new-badge]').forEach(b => {
+    b.textContent = count ? count : '';
+    b.hidden = !count;
+  });
 }
 async function pollNewOrders() {
   if (!boot.admin) return;
   try {
     const out = await api('/api/admin/orders?status=new');
     const count = out.orders.length;
-    const badge = $('#new-badge');
-    if (badge) badge.textContent = count ? '(' + count + ')' : '';
+    setNewBadges(count);
     if (knownNewOrders !== null && count > knownNewOrders) toast('في طلب جديد وصل 🔔');
     knownNewOrders = count;
-    if (adminTab === 'orders' && location.hash.startsWith('#/admin')) loadOrders(false);
+    if (adminTab === 'orders' && location.hash.startsWith('#/admin') &&
+        !document.activeElement?.closest?.('.toolbar')) loadOrders(false);
   } catch {}
 }
+function bindAdminSearch() {
+  const input = $('#admin-search'), box = $('#admin-search-results');
+  if (!input) return;
+  let timer;
+  input.addEventListener('input', () => {
+    clearTimeout(timer);
+    const q = input.value.trim();
+    if (!q) { box.hidden = true; box.innerHTML = ''; return; }
+    timer = setTimeout(async () => {
+      try {
+        const out = await api('/api/admin/search?q=' + encodeURIComponent(q));
+        const group = (title, rows) => rows.length
+          ? `<div class="search-group"><b>${title}</b>${rows.join('')}</div>` : '';
+        box.innerHTML =
+          group('الطلبات', out.orders.map(o =>
+            `<button data-search-order="${esc(o.code)}">🧾 ${esc(o.code)} · ${esc(o.customer_name)} · ${money(o.total)}</button>`)) +
+          group('الأصناف', out.products.map(p =>
+            `<button data-search-product="${esc(p.name)}">🍽️ ${esc(p.name)} · ${money(p.price)}</button>`)) +
+          group('الأقسام', out.categories.map(c =>
+            `<button data-search-category="1">${esc(c.icon || '')} ${esc(c.name)}</button>`)) +
+          group('العملاء', out.customers.map(c =>
+            `<button data-search-customer="${esc(c.phone || c.name)}">👥 ${esc(c.name)} · ${esc(c.phone || '')}</button>`)) ||
+          '<p class="empty">مفيش نتائج مطابقة.</p>';
+        box.hidden = false;
+        $$('[data-search-order]', box).forEach(b => b.onclick = () => {
+          orderFilter = { q: b.dataset.searchOrder, status: '', from: '', to: '' };
+          location.hash = '#/admin/orders'; route();
+        });
+        $$('[data-search-product]', box).forEach(b => b.onclick = () => {
+          productFilter = { q: b.dataset.searchProduct, category: '', status: '' };
+          location.hash = '#/admin/products'; route();
+        });
+        $$('[data-search-category]', box).forEach(b => b.onclick = () => {
+          location.hash = '#/admin/categories'; route();
+        });
+        $$('[data-search-customer]', box).forEach(b => b.onclick = () => {
+          customerSearch = b.dataset.searchCustomer;
+          location.hash = '#/admin/customers'; route();
+        });
+      } catch (ex) {
+        box.innerHTML = `<p class="empty">${esc(ex.message)}</p>`; box.hidden = false;
+      }
+    }, 300);
+  });
+  input.addEventListener('blur', () => setTimeout(() => { box.hidden = true; }, 250));
+  input.addEventListener('focus', () => { if (box.innerHTML) box.hidden = false; });
+}
+
+/* نظرة عامة */
+async function loadOverview() {
+  adminData.overview = await api('/api/admin/overview');
+  renderOverview();
+}
+function statCard(icon, label, value, suffix = '', extra = '') {
+  return `<div class="stat-card spotlight reveal in ${extra}">
+    <span class="stat-icon">${icon}</span>
+    <b data-ticker="${Number(value) || 0}" data-suffix="${esc(suffix)}">0</b>
+    <small>${label}</small></div>`;
+}
+function renderOverview() {
+  const body = $('#admin-body'); if (!body) return;
+  const o = adminData.overview, st = o.stats;
+  setNewBadges(st.new_orders);
+  knownNewOrders = st.new_orders;
+  const maxSales = Math.max(1, ...o.last7.map(d => d.sales));
+  body.innerHTML = `
+    ${st.new_orders ? `<a class="alert-card glow-border reveal in" href="#/admin/orders">
+      🔔 في <b>${st.new_orders}</b> طلب جديد مستني التأكيد — دوس هنا تشوفهم</a>` : ''}
+    <div class="stat-grid">
+      ${statCard('🧾', 'طلبات النهاردة', st.orders_today)}
+      ${statCard('🔔', 'طلبات جديدة', st.new_orders, '', st.new_orders ? 'alert' : '')}
+      ${statCard('💰', 'مبيعات النهاردة', st.sales_today, ' ج.م')}
+      ${statCard('📅', 'مبيعات الشهر', st.sales_month, ' ج.م')}
+      ${statCard('🍽️', 'صنف في المنيو', st.products)}
+      ${statCard('🗂️', 'قسم', st.categories)}
+      ${statCard('👥', 'عميل', st.customers)}
+      ${statCard('📦', 'إجمالي الطلبات', st.orders_total)}
+    </div>
+    <div class="overview-grid">
+      <section class="admin-panel spotlight reveal in">
+        <h2>مبيعات آخر 7 أيام</h2>
+        <div class="bars">${o.last7.map(d => `
+          <div class="bar-col" title="${esc(d.date)} · ${d.orders} طلب · ${money(d.sales)}">
+            <b>${d.sales ? money(d.sales) : ''}</b>
+            <div class="bar-track"><div class="bar" style="height:${Math.max(3, d.sales / maxSales * 100)}%"></div></div>
+            <small>${esc(d.label)}</small><small>${d.orders} طلب</small>
+          </div>`).join('')}</div>
+      </section>
+      <section class="admin-panel spotlight reveal in">
+        <h2>أكتر أصناف بتتطلب</h2>
+        ${o.top_products.length ? `<ol class="top-list">${o.top_products.map(p =>
+          `<li><span>${esc(p.name)}</span><b>× ${p.qty}</b><small>${money(p.total)}</small></li>`).join('')}</ol>`
+          : '<p class="empty">لسه مفيش طلبات كفاية.</p>'}
+      </section>
+    </div>
+    <section class="admin-panel reveal in">
+      <div class="sec-head"><h2>أحدث الطلبات</h2><a href="#/admin/orders">كل الطلبات ←</a></div>
+      <div class="list">${o.recent_orders.map(orderCardHtml).join('') || '<p class="empty">مفيش طلبات لسه.</p>'}</div>
+    </section>`;
+  bindOrderCards();
+  runTickers(body);
+  observeReveals(body);
+}
+
+/* الطلبات */
+const STATUS_LABELS = { new: 'جديد', confirmed: 'مؤكد', preparing: 'بيتحضر', delivered: 'تم', cancelled: 'ملغي' };
+const statusKey = o => o.status === 'reviewing' ? 'new'
+  : ['ready', 'out_for_delivery'].includes(o.status) ? 'preparing' : o.status;
 async function loadOrders(first) {
-  const qs = new URLSearchParams(orderFilter).toString();
+  const qs = new URLSearchParams(
+    Object.fromEntries(Object.entries(orderFilter).filter(([, v]) => v))).toString();
   const out = await api('/api/admin/orders' + (qs ? '?' + qs : ''));
   adminData.orders = out.orders;
   const newCount = out.orders.filter(o => ['new', 'reviewing'].includes(o.status)).length;
-  if (first) knownNewOrders = newCount;
-  const badge = $('#new-badge'); if (badge) badge.textContent = newCount ? '(' + newCount + ')' : '';
+  if (first && !orderFilter.status && !orderFilter.q) knownNewOrders = newCount;
+  setNewBadges(knownNewOrders ?? newCount);
   renderAdminOrders();
 }
-const STATUS_LABELS = { new: 'جديد', confirmed: 'مؤكد', preparing: 'بيتحضر', delivered: 'تم', cancelled: 'ملغي' };
+function orderText(o) {
+  const lines = [
+    'طلب ' + o.code + ' — ' + boot.restaurant.name,
+    'الاسم: ' + o.customer_name,
+    'الهاتف: ' + o.phone,
+    'العنوان: ' + o.address,
+    'الحالة: ' + o.status_ar,
+    '——— الأصناف ———',
+    ...o.items.map(i => {
+      const opts = (i.options || []).map(x => x.name_ar).join('، ');
+      return '• ' + i.name_ar + ' × ' + i.qty + (opts ? ' (' + opts + ')' : '') + ' = ' + money(i.line_total) +
+        (i.notes ? ' · ' + i.notes : '');
+    }),
+    'الأصناف: ' + money(o.subtotal),
+    'التوصيل: ' + money(o.delivery_fee),
+    'الإجمالي: ' + money(o.total),
+  ];
+  if (o.notes) lines.push('ملاحظات: ' + o.notes);
+  return lines.join('\n');
+}
+function orderCardHtml(o) {
+  const key = statusKey(o);
+  return `<article class="row-card spotlight reveal in">
+    <div class="row-top"><b>${esc(o.code)}</b><span class="status st-${esc(o.status)}">${esc(o.status_ar)}</span>
+      <span class="muted">${new Date(o.created_at).toLocaleString('ar-EG')}</span></div>
+    <div class="order-customer"><b>${esc(o.customer_name)}</b> ·
+      <a href="tel:${esc(o.phone)}">📞 ${esc(o.phone)}</a> ·
+      <a href="https://wa.me/${waNumber(o.phone)}" target="_blank" rel="noopener">💬 واتساب العميل</a></div>
+    <div class="muted">📍 ${esc(o.address)}</div>
+    <ul class="order-items">${o.items.map(i => {
+      const opts = (i.options || []).map(x => x.name_ar).join('، ');
+      return `<li>${esc(i.name_ar)} × ${i.qty}${opts ? ' (' + esc(opts) + ')' : ''} — ${money(i.line_total)}${i.notes ? ' · ' + esc(i.notes) : ''}</li>`;
+    }).join('')}</ul>
+    ${o.notes ? `<div class="muted">ملاحظات: ${esc(o.notes)}</div>` : ''}
+    <div class="row-foot"><span>الأصناف ${money(o.subtotal)} + توصيل ${money(o.delivery_fee)}</span>
+      <strong>${money(o.total)}</strong></div>
+    <div class="row-actions">
+      ${Object.entries(STATUS_LABELS).map(([k, v]) =>
+        `<button class="btn ghost small ${key === k ? 'on-status' : ''}" data-quick-status="${esc(o.id)}:${k}">${v}</button>`).join('')}
+      <button class="btn ghost small" data-copy-order="${esc(o.id)}">📋 نسخ</button>
+      <button class="btn ghost small" data-print-order="${esc(o.id)}">🖨️ طباعة</button>
+    </div>
+  </article>`;
+}
+function findOrder(id) {
+  return adminData.orders.find(o => o.id === id) ||
+    (adminData.overview?.recent_orders || []).find(o => o.id === id);
+}
+function bindOrderCards() {
+  $$('[data-quick-status]').forEach(b => b.onclick = async () => {
+    const [id, status] = b.dataset.quickStatus.split(':');
+    try {
+      const out = await api('/api/admin/orders/' + id, { method: 'PATCH', body: { status } });
+      toast('طلب ' + out.order.code + ' بقى «' + out.order.status_ar + '»');
+      if (adminTab === 'orders') loadOrders(false); else loadOverview();
+    } catch (ex) { toast(ex.message); }
+  });
+  $$('[data-copy-order]').forEach(b => b.onclick = async () => {
+    const o = findOrder(b.dataset.copyOrder);
+    if (!o) return;
+    try { await navigator.clipboard.writeText(orderText(o)); toast('اتنسخت تفاصيل الطلب'); }
+    catch { toast('المتصفح منع النسخ، جرّب الطباعة'); }
+  });
+  $$('[data-print-order]').forEach(b => b.onclick = () => {
+    const o = findOrder(b.dataset.printOrder);
+    if (!o) return;
+    const w = window.open('', '_blank');
+    if (!w) return toast('اسمح بالنوافذ المنبثقة عشان تطبع');
+    w.document.write(`<!DOCTYPE html><html lang="ar" dir="rtl"><head><meta charset="UTF-8">
+      <title>طلب ${esc(o.code)}</title>
+      <style>body{font-family:system-ui,sans-serif;padding:24px;line-height:1.9}pre{white-space:pre-wrap;font:inherit}</style>
+      </head><body><pre>${esc(orderText(o))}</pre>
+      <script>window.onload=()=>window.print()<\/script></body></html>`);
+    w.document.close();
+  });
+}
 function renderAdminOrders() {
   const body = $('#admin-body'); if (!body) return;
   body.innerHTML = `
     <div class="toolbar">
       <input id="oq" class="search" type="search" placeholder="ابحث برقم الطلب أو الاسم أو الهاتف" value="${esc(orderFilter.q)}">
-      <select id="ostatus" class="select">
+      <select id="ostatus" class="select" aria-label="حالة الطلب">
         <option value="">كل الحالات</option>
         ${Object.entries(STATUS_LABELS).map(([k, v]) =>
           `<option value="${k}" ${orderFilter.status === k ? 'selected' : ''}>${v}</option>`).join('')}
       </select>
+      <label class="date-field">من<input id="ofrom" type="date" value="${esc(orderFilter.from)}"></label>
+      <label class="date-field">لحد<input id="oto" type="date" value="${esc(orderFilter.to)}"></label>
+      ${(orderFilter.q || orderFilter.status || orderFilter.from || orderFilter.to)
+        ? '<button class="btn ghost" id="oclear">مسح الفلاتر</button>' : ''}
     </div>
-    <div class="list">${adminData.orders.map(o => `
-      <article class="row-card reveal in">
-        <div class="row-top"><b>${esc(o.code)}</b><span class="status st-${esc(o.status)}">${esc(o.status_ar)}</span>
-          <span class="muted">${new Date(o.created_at).toLocaleString('ar-EG')}</span></div>
-        <div>${esc(o.customer_name)} · <a href="tel:${esc(o.phone)}">${esc(o.phone)}</a> ·
-          <a href="https://wa.me/${waNumber(o.phone)}" target="_blank" rel="noopener">واتساب العميل</a></div>
-        <div class="muted">${esc(o.address)}</div>
-        <ul class="order-items">${o.items.map(i => {
-          const opts = (i.options || []).map(x => x.name_ar).join('، ');
-          return `<li>${esc(i.name_ar)} × ${i.qty}${opts ? ' (' + esc(opts) + ')' : ''} — ${money(i.line_total)}${i.notes ? ' · ' + esc(i.notes) : ''}</li>`;
-        }).join('')}</ul>
-        ${o.notes ? `<div class="muted">ملاحظات: ${esc(o.notes)}</div>` : ''}
-        <div class="row-foot"><span>الأصناف ${money(o.subtotal)} + توصيل ${money(o.delivery_fee)}</span>
-          <strong>${money(o.total)}</strong>
-          <select class="select" data-order-status="${esc(o.id)}" aria-label="حالة الطلب">
-            ${Object.entries(STATUS_LABELS).map(([k, v]) =>
-              `<option value="${k}" ${o.status === k || (k === 'new' && o.status === 'reviewing') ||
-                (k === 'preparing' && ['ready', 'out_for_delivery'].includes(o.status)) ? 'selected' : ''}>${v}</option>`).join('')}
-          </select></div>
-      </article>`).join('') || '<p class="empty">مفيش طلبات.</p>'}
-    </div>`;
+    <p class="muted">${adminData.orders.length} طلب</p>
+    <div class="list">${adminData.orders.map(orderCardHtml).join('') || '<p class="empty">مفيش طلبات مطابقة.</p>'}</div>`;
   let timer;
   $('#oq').addEventListener('input', e => {
     clearTimeout(timer);
     timer = setTimeout(() => { orderFilter.q = e.target.value.trim(); loadOrders(false); }, 350);
   });
   $('#ostatus').onchange = e => { orderFilter.status = e.target.value; loadOrders(false); };
-  $$('[data-order-status]').forEach(sel => sel.onchange = async () => {
-    try {
-      await api('/api/admin/orders/' + sel.dataset.orderStatus, { method: 'PATCH', body: { status: sel.value } });
-      toast('اتحدثت حالة الطلب'); loadOrders(false);
-    } catch (ex) { toast(ex.message); }
-  });
+  $('#ofrom').onchange = e => { orderFilter.from = e.target.value; loadOrders(false); };
+  $('#oto').onchange = e => { orderFilter.to = e.target.value; loadOrders(false); };
+  const clear = $('#oclear');
+  if (clear) clear.onclick = () => { orderFilter = { q: '', status: '', from: '', to: '' }; loadOrders(false); };
+  bindOrderCards();
+}
+
+/* الأصناف */
+async function refreshAdminMenu() {
+  adminData = { ...adminData, ...(await api('/api/admin/products')) };
+  const fresh = await api('/api/bootstrap');
+  boot.categories = fresh.categories; boot.products = fresh.products;
 }
 function renderAdminProducts() {
   const body = $('#admin-body');
   body.innerHTML = `
-    <div class="toolbar"><input id="pq" class="search" type="search" placeholder="ابحث عن صنف">
-      <button class="btn" id="add-product">+ صنف جديد</button></div>
-    <div class="list" id="product-list"></div>`;
+    <div class="toolbar">
+      <input id="pq" class="search" type="search" placeholder="ابحث عن صنف" value="${esc(productFilter.q)}">
+      <select id="pcat" class="select" aria-label="القسم">
+        <option value="">كل الأقسام</option>
+        ${adminData.categories.map(c =>
+          `<option value="${esc(c.id)}" ${productFilter.category === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}
+      </select>
+      <select id="pstatus" class="select" aria-label="الحالة">
+        <option value="">الكل</option>
+        <option value="visible" ${productFilter.status === 'visible' ? 'selected' : ''}>ظاهر</option>
+        <option value="hidden" ${productFilter.status === 'hidden' ? 'selected' : ''}>مخفي</option>
+      </select>
+      <button class="btn" id="add-product">+ صنف جديد</button>
+    </div>
+    <div class="admin-grid" id="product-list"></div>`;
   const draw = () => {
-    const t = $('#pq').value.trim().toLowerCase();
-    const list = adminData.products.filter(p => !t || p.name.toLowerCase().includes(t));
+    const t = productFilter.q.toLowerCase();
+    const list = adminData.products.filter(p =>
+      (!t || (p.name + ' ' + p.desc).toLowerCase().includes(t)) &&
+      (!productFilter.category || p.category_id === productFilter.category) &&
+      (!productFilter.status || (productFilter.status === 'visible') === p.is_available));
     $('#product-list').innerHTML = list.map(p => {
       const cat = adminData.categories.find(c => c.id === p.category_id);
-      return `<article class="row-card reveal in ${p.is_available ? '' : 'dim'}">
-        <div class="row-top">${p.image ? `<img class="thumb" src="${esc(p.image)}" alt="" onerror="this.remove()">` : ''}
-          <b>${esc(p.name)}</b><span class="muted">${esc(cat?.name || '')}</span><strong>${money(p.price)}</strong>
-          ${p.is_available ? '' : '<span class="status st-cancelled">مخفي</span>'}</div>
-        ${p.desc ? `<div class="muted">${esc(p.desc)}</div>` : ''}
-        <div class="row-actions">
-          <button class="btn ghost small" data-edit-product="${esc(p.id)}">تعديل</button>
-          <button class="btn ghost small" data-toggle-product="${esc(p.id)}">${p.is_available ? 'إخفاء' : 'إظهار'}</button>
-          <button class="btn ghost small danger" data-del-product="${esc(p.id)}">حذف</button>
+      return `<article class="admin-card spotlight reveal in ${p.is_available ? '' : 'dim'}">
+        <div class="admin-card-media">
+          ${p.image ? `<img src="${esc(p.image)}" alt="" loading="lazy" onerror="this.remove()">` : '<div class="card-noimg">🍽️</div>'}
+          ${badgeHtml(p)}
+          ${p.is_available ? '' : '<span class="status st-cancelled media-tag">مخفي</span>'}
+        </div>
+        <div class="admin-card-body">
+          <b>${esc(p.name)}</b>
+          <small class="muted">${esc(cat?.name || '')}${p.options.length ? ' · ' + p.options.length + ' خيار' : ''}</small>
+          ${p.desc ? `<p>${esc(p.desc)}</p>` : ''}
+          <label class="quick-price">السعر
+            <input type="number" min="0" step="0.5" value="${p.price}" data-quick-price="${esc(p.id)}" aria-label="سعر ${esc(p.name)}">
+            <span>ج.م</span></label>
+          <div class="row-actions">
+            <button class="btn ghost small" data-edit-product="${esc(p.id)}">تعديل</button>
+            <button class="btn ghost small" data-copy-product="${esc(p.id)}">نسخ</button>
+            <button class="btn ghost small" data-toggle-product="${esc(p.id)}">${p.is_available ? 'إخفاء' : 'إظهار'}</button>
+            <button class="btn ghost small danger" data-del-product="${esc(p.id)}">حذف</button>
+          </div>
         </div></article>`;
-    }).join('') || '<p class="empty">مفيش أصناف.</p>';
-    $$('[data-edit-product]').forEach(b => b.onclick = () => productForm(adminData.products.find(p => p.id === b.dataset.editProduct)));
+    }).join('') || '<p class="empty">مفيش أصناف مطابقة.</p>';
+    $$('[data-quick-price]').forEach(input => input.onchange = async () => {
+      const p = adminData.products.find(x => x.id === input.dataset.quickPrice);
+      const price = Number(input.value);
+      if (!Number.isFinite(price) || price < 0) { input.value = p.price; return toast('اكتب سعرًا صحيحًا'); }
+      try {
+        await api('/api/admin/products/' + p.id, { method: 'PATCH', body: { price } });
+        p.price = price;
+        const pub = boot.products.find(x => x.id === p.id); if (pub) pub.price = price;
+        toast('اتحدث سعر «' + p.name + '»');
+      } catch (ex) { input.value = p.price; toast(ex.message); }
+    });
+    $$('[data-edit-product]').forEach(b => b.onclick = () =>
+      productForm(adminData.products.find(p => p.id === b.dataset.editProduct)));
+    $$('[data-copy-product]').forEach(b => b.onclick = async () => {
+      const p = adminData.products.find(x => x.id === b.dataset.copyProduct);
+      try {
+        await api('/api/admin/products', { method: 'POST', body: {
+          name: p.name + ' (نسخة)', category_id: p.category_id, desc: p.desc, price: p.price,
+          image: p.image, is_available: p.is_available,
+          options: p.options.map(o => ({ kind: o.kind, name: o.name_ar, price_delta: o.price_delta })),
+        } });
+        await refreshAdminMenu(); renderAdminProducts(); toast('اتعملت نسخة من «' + p.name + '»');
+      } catch (ex) { toast(ex.message); }
+    });
     $$('[data-toggle-product]').forEach(b => b.onclick = async () => {
       const p = adminData.products.find(x => x.id === b.dataset.toggleProduct);
       await api('/api/admin/products/' + p.id, { method: 'PATCH', body: { is_available: !p.is_available } });
@@ -805,14 +1129,15 @@ function renderAdminProducts() {
       await refreshAdminMenu(); renderAdminProducts(); toast('اتحذف الصنف');
     });
   };
-  $('#pq').addEventListener('input', draw);
+  let timer;
+  $('#pq').addEventListener('input', e => {
+    clearTimeout(timer);
+    timer = setTimeout(() => { productFilter.q = e.target.value.trim(); draw(); }, 250);
+  });
+  $('#pcat').onchange = e => { productFilter.category = e.target.value; draw(); };
+  $('#pstatus').onchange = e => { productFilter.status = e.target.value; draw(); };
   $('#add-product').onclick = () => productForm(null);
   draw();
-}
-async function refreshAdminMenu() {
-  adminData = { ...adminData, ...(await api('/api/admin/products')) };
-  const fresh = await api('/api/bootstrap');
-  boot.categories = fresh.categories; boot.products = fresh.products;
 }
 function optionsToText(options) {
   return (options || []).map(o => (o.kind === 'size' ? 'حجم' : 'إضافة') + ': ' + o.name_ar + ' | ' + o.price_delta).join('\n');
@@ -870,6 +1195,8 @@ function productForm(p) {
     } catch (ex) { err.textContent = ex.message; err.hidden = false; }
   };
 }
+
+/* الأقسام */
 function renderAdminCategories() {
   const body = $('#admin-body');
   body.innerHTML = `
@@ -878,18 +1205,27 @@ function renderAdminCategories() {
       <input name="name" class="search" placeholder="اسم قسم جديد" required>
       <button class="btn">+ إضافة قسم</button>
     </form>
-    <div class="list">${adminData.categories.map((c, i) => `
-      <article class="row-card reveal in ${c.is_active ? '' : 'dim'}">
-        <div class="row-top"><b>${esc(c.icon || '')} ${esc(c.name)}</b>
-          <span class="muted">${adminData.products.filter(p => p.category_id === c.id).length} صنف</span>
-          ${c.is_active ? '' : '<span class="status st-cancelled">مخفي</span>'}</div>
-        <div class="row-actions">
-          <button class="btn ghost small" data-cat-up="${i}" ${i === 0 ? 'disabled' : ''}>↑</button>
-          <button class="btn ghost small" data-cat-down="${i}" ${i === adminData.categories.length - 1 ? 'disabled' : ''}>↓</button>
-          <button class="btn ghost small" data-cat-edit="${esc(c.id)}">تعديل</button>
-          <button class="btn ghost small" data-cat-toggle="${esc(c.id)}">${c.is_active ? 'إخفاء' : 'إظهار'}</button>
-          <button class="btn ghost small danger" data-cat-del="${esc(c.id)}">حذف</button>
-        </div></article>`).join('') || '<p class="empty">مفيش أقسام.</p>'}
+    <div class="admin-grid">${adminData.categories.map((c, i) => {
+      const items = adminData.products.filter(p => p.category_id === c.id);
+      const img = items.find(p => p.image)?.image;
+      return `<article class="admin-card spotlight reveal in ${c.is_active ? '' : 'dim'}">
+        <div class="admin-card-media">
+          ${img ? `<img src="${esc(img)}" alt="" loading="lazy" onerror="this.remove()">`
+                : `<div class="card-noimg">${esc(c.icon || '🍽️')}</div>`}
+          ${c.is_active ? '' : '<span class="status st-cancelled media-tag">مخفي</span>'}
+        </div>
+        <div class="admin-card-body">
+          <b>${esc(c.icon || '')} ${esc(c.name)}</b>
+          <small class="muted">${items.length} صنف · ${items.filter(p => p.is_available).length} ظاهر</small>
+          <div class="row-actions">
+            <button class="btn ghost small" data-cat-up="${i}" ${i === 0 ? 'disabled' : ''} aria-label="تقديم">↑</button>
+            <button class="btn ghost small" data-cat-down="${i}" ${i === adminData.categories.length - 1 ? 'disabled' : ''} aria-label="تأخير">↓</button>
+            <button class="btn ghost small" data-cat-edit="${esc(c.id)}">تعديل</button>
+            <button class="btn ghost small" data-cat-toggle="${esc(c.id)}">${c.is_active ? 'إخفاء' : 'إظهار'}</button>
+            <button class="btn ghost small danger" data-cat-del="${esc(c.id)}">حذف</button>
+          </div>
+        </div></article>`;
+    }).join('') || '<p class="empty">مفيش أقسام.</p>'}
     </div>`;
   $('#cat-add').onsubmit = async e => {
     e.preventDefault();
@@ -934,6 +1270,53 @@ function renderAdminCategories() {
     };
   });
 }
+
+/* العملاء — قراءة فقط من الحسابات والطلبات */
+async function loadCustomers() {
+  const out = await api('/api/admin/customers' +
+    (customerSearch ? '?q=' + encodeURIComponent(customerSearch) : ''));
+  adminData.customers = out.customers;
+  renderAdminCustomers();
+}
+function renderAdminCustomers() {
+  const body = $('#admin-body'); if (!body) return;
+  body.innerHTML = `
+    <div class="toolbar">
+      <input id="cq" class="search" type="search" placeholder="ابحث بالاسم أو الهاتف أو البريد" value="${esc(customerSearch)}">
+    </div>
+    <p class="muted">${adminData.customers.length} عميل</p>
+    <div class="admin-grid">${adminData.customers.map(c => `
+      <article class="admin-card spotlight reveal in">
+        <div class="admin-card-body">
+          <div class="customer-head"><span class="avatar">${esc((c.name || '؟').trim().charAt(0))}</span>
+            <div><b>${esc(c.name || 'عميل')}</b>
+            <small class="muted">${c.registered ? 'حساب مسجل' : 'طلب كزائر'}</small></div></div>
+          ${c.phone ? `<div>📞 <a href="tel:${esc(c.phone)}">${esc(c.phone)}</a></div>` : ''}
+          ${c.email ? `<div class="muted">${esc(c.email)}</div>` : ''}
+          ${c.address ? `<div class="muted">📍 ${esc(c.address)}</div>` : ''}
+          <div class="customer-stats">
+            <span><b>${c.orders_count}</b> طلب</span>
+            <span>إجمالي <b>${money(c.total_spent)}</b></span>
+          </div>
+          ${c.last_order_at ? `<small class="muted">آخر طلب: ${new Date(c.last_order_at).toLocaleString('ar-EG')}</small>` : ''}
+          <div class="row-actions">
+            ${c.phone ? `<a class="btn ghost small" href="https://wa.me/${waNumber(c.phone)}" target="_blank" rel="noopener">💬 واتساب</a>
+            <a class="btn ghost small" href="tel:${esc(c.phone)}">اتصال</a>` : ''}
+            ${c.phone ? `<button class="btn ghost small" data-customer-orders="${esc(c.phone)}">طلباته</button>` : ''}
+          </div>
+        </div></article>`).join('') || '<p class="empty">مفيش عملاء مطابقين.</p>'}
+    </div>`;
+  let timer;
+  $('#cq').addEventListener('input', e => {
+    clearTimeout(timer);
+    timer = setTimeout(() => { customerSearch = e.target.value.trim(); loadCustomers(); }, 350);
+  });
+  $$('[data-customer-orders]').forEach(b => b.onclick = () => {
+    orderFilter = { q: b.dataset.customerOrders, status: '', from: '', to: '' };
+    location.hash = '#/admin/orders'; route();
+  });
+}
+
 
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
 start();

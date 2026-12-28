@@ -58,7 +58,6 @@ let orderFilter = { q: '', status: '', from: '', to: '' };
 let productFilter = { q: '', category: '', status: '' };
 let customerSearch = '';
 let knownNewOrders = null;
-let builderState = { sizeId: null, extras: [] };
 let pollTimer = null;
 
 const productById = id => boot.products.find(p => p.id === id) ||
@@ -79,7 +78,7 @@ function flyToCart(fromEl) {
     dot.style.transform = `translate(${b.left + b.width / 2 - a.left - a.width / 2}px, ${b.top + b.height / 2 - a.top - a.height / 2}px) scale(.35)`;
     dot.style.opacity = '0.25';
   });
-  setTimeout(() => { dot.remove(); target.classList.remove('pop'); void target.offsetWidth; target.classList.add('pop'); }, 650);
+  setTimeout(() => { dot.remove(); target.classList.remove('pop'); void target.offsetWidth; target.classList.add('pop'); }, 840);
 }
 function addToCart(product, qty = 1, optionIds = [], notes = '', fromEl = null) {
   const it = { product_id: product.id, qty, option_ids: optionIds, notes };
@@ -259,210 +258,84 @@ function heroProduct() {
 }
 const words = t => t.split(' ').map((w, i) => `<span class="w" style="--d:${i * 0.09}s">${esc(w)}</span>`).join(' ');
 
-/* ---- هيرو «اصنع بيتزتك»: بيتزا حقيقية من المنيو بخياراتها الحقيقية ---- */
-function builderProduct() {
-  return boot.products.find(p => p.id === 'slice-margherita') ||
-    boot.products.find(p => p.name.includes('مارجريتا') && p.options.some(o => o.kind === 'size')) ||
-    boot.products.find(p => p.options.some(o => o.kind === 'size') && p.image) ||
-    heroProduct();
-}
-const BUILDER_EXTRAS = [
-  { key: 'cheese', match: 'موتزاريلا' },
-  { key: 'pepperoni', match: 'بيبروني' },
-  { key: 'mushroom', match: 'مشروم' },
-  { key: 'chicken', match: 'دجاج' },
-  { key: 'sausage', match: 'سجق شرقي' },
-  { key: 'beef', match: 'لحم مفروم' },
-  { key: 'cheddar', match: 'شيدر أحمر' },
-  { key: 'crust', match: 'أطراف موتزاريلا ستيكس' },
-];
-const PIECE_SPOTS = [
-  [30, 26], [52, 20], [70, 32], [24, 48], [46, 42], [66, 56],
-  [34, 66], [56, 72], [76, 70], [42, 84], [64, 86], [20, 74],
-];
-function pizzaLayerHtml(key) {
-  if (key === 'cheese' || key === 'crust')
-    return `<div class="pizza-layer layer-${key}" data-layer="${key}" aria-hidden="true"></div>`;
-  const pieces = PIECE_SPOTS.map(([x, y], i) =>
-    `<i class="piece piece-${key}" style="--x:${x}%;--y:${y}%;--r:${(i * 47) % 70 - 35}deg;--d:${i * 0.045}s"></i>`).join('');
-  return `<div class="pizza-layer" data-layer="${key}" aria-hidden="true">${pieces}</div>`;
-}
-function builderOptions(p) {
-  const sizes = p.options.filter(o => o.kind === 'size');
-  const extras = BUILDER_EXTRAS.map(def => {
-    const opt = p.options.find(o => o.kind !== 'size' && o.name_ar === def.match);
-    return opt ? { ...def, opt } : null;
-  }).filter(Boolean);
-  return { sizes, extras };
-}
-function builderPrice(p) {
-  const { sizes, extras } = builderOptions(p);
-  const size = sizes.find(o => o.id === builderState.sizeId) || sizes[0];
-  let total = p.price + (size ? size.price_delta : 0);
-  for (const e of extras) if (builderState.extras.includes(e.opt.id)) total += e.opt.price_delta;
-  return { total, size };
-}
-function builderHtml(p) {
-  if (!p) return '';
-  const { sizes, extras } = builderOptions(p);
-  if (!sizes.length) return '';
-  if (!sizes.some(o => o.id === builderState.sizeId)) builderState.sizeId = sizes[0].id;
-  builderState.extras = builderState.extras.filter(id => extras.some(e => e.opt.id === id));
-  const { total } = builderPrice(p);
-  const shortSize = name => (name.match(/XL|L|M/) || [name])[0];
-  return `<div class="pizza-builder reveal" id="pizza-builder" style="--d:.25s">
-    <div class="builder-head">
-      <div><span class="builder-kicker">تجربة وصايه</span>
-      <h2>اصنع بيتزتك بنفسك</h2>
-      <p>بنبدأ بـ${esc(p.name)}، وانت اختر الحجم والإضافات وشوفها بتتكوّن قدامك.</p></div>
-      <div class="builder-price" aria-live="polite"><small>سعر بيتزتك</small>
-        <strong id="builder-price">${money(total)}</strong></div>
+/* هيرو واقعي: صورة حقيقية وطلب عادي من بطاقات الأصناف */
+function heroQuickHtml(items) {
+  if (!items.length) return '';
+  return `<div class="hero-order reveal" id="hero-order" style="--d:.3s">
+    <div class="hero-order-head">
+      <div><span class="hero-kicker">طلب سريع</span>
+      <h2>اطلب على طول</h2>
+      <p>اختار الصنف، وحدّد الحجم والإضافات والكمية من تفاصيله زي أي طلب عادي.</p></div>
+      <a href="#/menu">المنيو كله ←</a>
     </div>
-    <div class="builder-step"><span class="step-num">1</span><b>اختر الحجم</b>
-      <div class="size-row" role="group" aria-label="حجم البيتزا">
-        ${sizes.map(o => `<button type="button" class="size-btn ${o.id === builderState.sizeId ? 'on' : ''}"
-          data-builder-size="${esc(o.id)}" aria-pressed="${o.id === builderState.sizeId}">
-          <strong>${esc(shortSize(o.name_ar))}</strong><small>${esc(o.name_ar.replace(/\s*(XL|L|M)\s*/, ''))}</small>
-          <span>${money(p.price + o.price_delta)}</span></button>`).join('')}
+    <div class="hero-order-grid">${items.map(p => `<article class="quick-card spotlight">
+      <div class="quick-media" data-open-product="${esc(p.id)}">
+        ${p.image ? `<img src="${esc(p.image)}" alt="${esc(p.name)}" loading="lazy" onerror="this.remove()">` : ''}
+        ${badgeHtml(p)}
       </div>
-    </div>
-    <div class="builder-step"><span class="step-num">2</span><b>زوّد إضافاتك</b>
-      <div class="extra-row">
-        ${extras.map(e => `<button type="button" class="extra-chip ${builderState.extras.includes(e.opt.id) ? 'on' : ''}"
-          data-builder-extra="${esc(e.opt.id)}" data-layer-key="${e.key}"
-          aria-pressed="${builderState.extras.includes(e.opt.id)}">
-          <i class="chip-dot dot-${e.key}" aria-hidden="true"></i>${esc(e.opt.name_ar)}
-          <small>+${money(e.opt.price_delta)}</small></button>`).join('')}
+      <div class="quick-body"><h3>${esc(p.name)}</h3>
+        ${p.desc ? `<p>${esc(p.desc)}</p>` : ''}
+        <div class="quick-foot"><strong>${money(p.price)}</strong>
+        <button type="button" class="btn small" data-add="${esc(p.id)}">اطلب</button></div>
       </div>
-    </div>
-    <div class="builder-foot">
-      <p id="builder-summary" aria-live="polite"></p>
-      <button type="button" class="btn big magnetic shine-btn" id="builder-add">ضيفها للسلة · <span id="builder-add-price">${money(total)}</span></button>
-    </div>
+    </article>`).join('')}</div>
   </div>`;
 }
-function bindBuilder(p) {
-  if (!p || !$('#pizza-builder')) return;
-  const { sizes, extras } = builderOptions(p);
-  let shownPrice = builderPrice(p).total;
-  const summary = () => {
-    const { size } = builderPrice(p);
-    const chosen = extras.filter(e => builderState.extras.includes(e.opt.id)).map(e => e.opt.name_ar);
-    $('#builder-summary').textContent = p.name + (size ? ' · ' + size.name_ar : '') +
-      (chosen.length ? ' + ' + chosen.join(' + ') : ' · من غير إضافات زيادة');
-  };
-  const refreshPrice = () => {
-    const target = builderPrice(p).total;
-    const from = shownPrice; shownPrice = target;
-    const el = $('#builder-price'), addEl = $('#builder-add-price');
-    if (matchMedia('(prefers-reduced-motion: reduce)').matches || from === target) {
-      el.textContent = money(target); addEl.textContent = money(target); return;
-    }
-    const start = performance.now();
-    const tick = t => {
-      const k = Math.min(1, (t - start) / 450);
-      const v = from + (target - from) * (1 - Math.pow(1 - k, 3));
-      el.textContent = money(v); addEl.textContent = money(v);
-      if (k < 1 && el.isConnected) requestAnimationFrame(tick);
-    };
-    requestAnimationFrame(tick);
-  };
-  const syncLayers = () => {
-    for (const e of extras) {
-      const layer = $(`[data-layer="${e.key}"]`);
-      if (layer) layer.classList.toggle('on', builderState.extras.includes(e.opt.id));
-    }
-    const idx = Math.max(0, sizes.findIndex(o => o.id === builderState.sizeId));
-    const stage = $('#pizza-stage');
-    if (stage) stage.dataset.size = ['m', 'l', 'xl'][Math.min(idx, 2)];
-  };
-  $$('[data-builder-size]').forEach(btn => btn.onclick = () => {
-    builderState.sizeId = btn.dataset.builderSize;
-    $$('[data-builder-size]').forEach(b => {
-      const on = b === btn; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on);
-    });
-    syncLayers(); summary(); refreshPrice();
-    const disc = $('#pizza-disc');
-    if (disc) { disc.classList.remove('pulse'); void disc.offsetWidth; disc.classList.add('pulse'); }
-  });
-  $$('[data-builder-extra]').forEach(btn => btn.onclick = () => {
-    const id = btn.dataset.builderExtra;
-    const on = !builderState.extras.includes(id);
-    builderState.extras = on ? [...builderState.extras, id] : builderState.extras.filter(x => x !== id);
-    btn.classList.toggle('on', on); btn.setAttribute('aria-pressed', on);
-    syncLayers(); summary(); refreshPrice();
-  });
-  $('#builder-add').onclick = e => {
-    const ids = [builderState.sizeId, ...builderState.extras].filter(Boolean);
-    addToCart(p, 1, ids, '', e.currentTarget);
-    const disc = $('#pizza-disc');
-    if (disc) { disc.classList.remove('celebrate'); void disc.offsetWidth; disc.classList.add('celebrate'); }
-  };
-  syncLayers(); summary();
-}
-/* حركة الهيرو: عمق مع المؤشر واللمس، وانتقال هادي مع التمرير، وأزرار مغناطيسية */
+/* حركة الهيرو: عمق خفيف مع المؤشر واللمس، وانتقال هادي مع التمرير، وأزرار مغناطيسية */
 function bindHeroMotion() {
-  const hero = $('#hero-home'), stage = $('#pizza-stage');
-  if (!hero || !stage) return;
+  const hero = $('#hero-home'), photo = $('#hero-photo');
+  if (!hero || !photo) return;
   const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
-  if (!reduced) {
-    hero.addEventListener('pointermove', e => {
-      const r = hero.getBoundingClientRect();
-      const x = ((e.clientX - r.left) / r.width - 0.5) * 2;
-      const y = ((e.clientY - r.top) / r.height - 0.5) * 2;
-      stage.style.setProperty('--px', x.toFixed(3));
-      stage.style.setProperty('--py', y.toFixed(3));
-    });
-    hero.addEventListener('pointerleave', () => {
-      stage.style.setProperty('--px', 0); stage.style.setProperty('--py', 0);
-    });
-    const onScroll = () => {
-      if (!hero.isConnected) { removeEventListener('scroll', onScroll); return; }
-      const r = hero.getBoundingClientRect();
-      const k = Math.min(1, Math.max(0, -r.top / Math.max(r.height, 1)));
-      hero.style.setProperty('--hero-scroll', k.toFixed(3));
-    };
-    addEventListener('scroll', onScroll, { passive: true });
-    onScroll();
-    if (matchMedia('(pointer: fine)').matches) {
-      $$('.magnetic', hero).forEach(btn => {
-        btn.addEventListener('pointermove', e => {
-          const r = btn.getBoundingClientRect();
-          const x = (e.clientX - r.left - r.width / 2) * 0.16;
-          const y = (e.clientY - r.top - r.height / 2) * 0.28;
-          btn.style.transform = `translate(${x}px, ${y}px)`;
-        });
-        btn.addEventListener('pointerleave', () => { btn.style.transform = ''; });
+  if (reduced) return;
+  hero.addEventListener('pointermove', e => {
+    const r = hero.getBoundingClientRect();
+    const x = ((e.clientX - r.left) / r.width - 0.5) * 2;
+    const y = ((e.clientY - r.top) / r.height - 0.5) * 2;
+    hero.style.setProperty('--px', x.toFixed(3));
+    hero.style.setProperty('--py', y.toFixed(3));
+  });
+  hero.addEventListener('pointerleave', () => {
+    hero.style.setProperty('--px', 0); hero.style.setProperty('--py', 0);
+  });
+  const onScroll = () => {
+    if (!hero.isConnected) { removeEventListener('scroll', onScroll); return; }
+    const r = hero.getBoundingClientRect();
+    const k = Math.min(1, Math.max(0, -r.top / Math.max(r.height, 1)));
+    hero.style.setProperty('--hero-scroll', k.toFixed(3));
+  };
+  addEventListener('scroll', onScroll, { passive: true });
+  onScroll();
+  if (matchMedia('(pointer: fine)').matches) {
+    $$('.magnetic', hero).forEach(btn => {
+      btn.addEventListener('pointermove', e => {
+        const r = btn.getBoundingClientRect();
+        const x = (e.clientX - r.left - r.width / 2) * 0.12;
+        const y = (e.clientY - r.top - r.height / 2) * 0.2;
+        btn.style.transform = `translate(${x}px, ${y}px)`;
       });
-    }
+      btn.addEventListener('pointerleave', () => { btn.style.transform = ''; });
+    });
   }
-}
-function flourDots() {
-  const spots = [[8, 18, 5], [16, 72, 4], [26, 10, 3], [38, 88, 5], [52, 6, 4], [66, 14, 3],
-    [78, 82, 5], [88, 26, 4], [93, 58, 3], [70, 92, 4], [12, 44, 3], [90, 88, 5]];
-  return spots.map(([x, y, s], i) =>
-    `<i class="flour-dot" style="--x:${x}%;--y:${y}%;--s:${s}px;--d:${i * 0.7}s" aria-hidden="true"></i>`).join('');
 }
 
 function renderHome() {
   shell('home');
   const r = boot.restaurant;
-  const hero = builderProduct() || heroProduct();
+  const hero = heroProduct();
   const featured = featuredProducts();
   const marqueeItems = ['موتزاريلا بتتمطط', 'عجينة طازة', 'صوص بيتزا', 'بيبروني', 'ريحان',
     ...boot.categories.map(c => c.name), 'سلايس 50 سم', 'كالزوني سخن'];
   $('#app').innerHTML = `
   <section class="hero-home grid-bg" id="hero-home">
     <div class="hero-aurora" aria-hidden="true"></div>
-    ${flourDots()}
     <div class="wrap hero-grid">
       <div class="hero-copy">
         <span class="open-badge ${r.open_now ? 'open' : 'closed'} reveal">${r.open_now ? '● مفتوح دلوقتي' : '● مقفول دلوقتي'} · ${esc(r.hours)}</span>
-        <h1 class="hero-title shiny-text">${words('اصنع بيتزتك على مزاجك')}</h1>
-        <p class="hero-sub reveal" style="--d:.35s">اختار الحجم، زوّد إضافاتك، وشوف البيتزا بتتكوّن قدامك… وبعدين ضيفها للسلة واطلب على واتساب.</p>
+        <h1 class="hero-title shiny-text">${words('بيتزا سخنة وطعم يجنن')}</h1>
+        <p class="hero-sub reveal" style="--d:.35s">اختار أكلك من المنيو على مهلك، وحدّد الحجم والإضافات من تفاصيل الصنف، وطلبك هيتسجل ويوصل للمحل على واتساب.</p>
         <div class="hero-cta reveal" style="--d:.5s">
-          <a class="btn big magnetic shine-btn" href="#pizza-builder" data-scroll-builder>ابدأ اصنعها</a>
-          <a class="btn big ghost magnetic" href="#/menu">اطلب دلوقتي</a>
+          <a class="btn big magnetic shine-btn" href="#/menu">اطلب دلوقتي</a>
+          <a class="btn big ghost magnetic" href="#hero-order" data-scroll-order>أصناف مميزة</a>
           <a class="btn big wa magnetic" href="https://wa.me/${waNumber(r.whatsapp)}" target="_blank" rel="noopener">واتساب المحل</a>
         </div>
         <div class="hero-stats reveal" style="--d:.65s">
@@ -471,31 +344,17 @@ function renderHome() {
           <span>توصيل <b>${money(r.deliveryFee)}</b></span>
         </div>
       </div>
-      <div class="pizza-stage reveal" id="pizza-stage" data-size="m" style="--d:.15s">
-        <div class="orbit-ring" aria-hidden="true"><i></i><i></i><i></i></div>
+      <figure class="hero-photo reveal" id="hero-photo" style="--d:.15s">
+        ${hero && hero.image ? `<img class="hero-photo-img" src="${esc(hero.image)}" alt="${esc(hero.name)}" onerror="this.remove()">` : `<div class="hero-photo-empty">${esc(r.name)}</div>`}
+        <div class="hero-photo-shade" aria-hidden="true"></div>
         <svg class="steam" viewBox="0 0 200 90" aria-hidden="true">
           <path class="steam-path" d="M55 88 C40 62, 70 48, 55 22 C46 7, 58 2, 55 -8"/>
           <path class="steam-path sp2" d="M100 88 C85 60, 115 46, 100 20 C91 5, 103 0, 100 -10"/>
           <path class="steam-path sp3" d="M145 88 C130 62, 160 48, 145 22 C136 7, 148 2, 145 -8"/>
         </svg>
-        <span class="float-ing ing-tomato" style="--depth:26px" aria-hidden="true"><i></i></span>
-        <span class="float-ing ing-basil" style="--depth:-34px" aria-hidden="true"><i></i></span>
-        <span class="float-ing ing-cheese" style="--depth:18px" aria-hidden="true"><i></i></span>
-        <span class="float-ing ing-pepperoni" style="--depth:-22px" aria-hidden="true"><i></i></span>
-        <span class="float-ing ing-mushroom" style="--depth:30px" aria-hidden="true"><i></i></span>
-        <span class="float-ing ing-pepper" style="--depth:-16px" aria-hidden="true"><i></i></span>
-        <div class="pizza-tilt">
-          <div class="pizza-disc" id="pizza-disc">
-            ${hero && hero.image ? `<img class="pizza-img" src="${esc(hero.image)}" alt="${esc(hero.name)}" onerror="this.remove()">` : '<div class="pizza-fallback" aria-hidden="true"></div>'}
-            <div class="cheese-shine" aria-hidden="true"></div>
-            ${BUILDER_EXTRAS.map(e => pizzaLayerHtml(e.key)).join('')}
-          </div>
-          <div class="pizza-shadow" aria-hidden="true"></div>
-        </div>
-        ${hero ? `<a class="hero-card glass-chip" href="#/menu"><b>${esc(hero.name)}</b><span>تبدأ من ${money(hero.price)}</span></a>` : ''}
-        <span class="stage-hint" aria-hidden="true">حرّك إيدك حواليها</span>
-      </div>
-      ${builderHtml(hero)}
+        ${hero ? `<button type="button" class="hero-card glass-chip" data-open-product="${esc(hero.id)}"><span><b>${esc(hero.name)}</b><small>تبدأ من ${money(hero.price)}</small></span><strong>اطلبها</strong></button>` : ''}
+      </figure>
+      ${heroQuickHtml(featured.slice(0, 3))}
     </div>
     <span class="scroll-cue" aria-hidden="true"></span>
   </section>
@@ -538,7 +397,7 @@ function renderHome() {
   <section class="wrap section">
     <div class="sec-head reveal"><h2>إزاي تطلب؟</h2></div>
     <div class="steps">
-      <div class="step spotlight reveal"><span>1</span><b>اصنع أو اختار أكلك</b><p>كوّن بيتزتك من فوق أو تصفح المنيو وحط اللي يعجبك في السلة.</p></div>
+      <div class="step spotlight reveal"><span>1</span><b>اختار أكلك</b><p>تصفح المنيو أو الأصناف المميزة، وحدّد الحجم والإضافات من تفاصيل الصنف.</p></div>
       <div class="step spotlight reveal" style="--d:.12s"><span>2</span><b>أكّد بياناتك</b><p>الاسم والهاتف والعنوان، أو سجّل دخولك وبياناتك جاهزة.</p></div>
       <div class="step spotlight reveal" style="--d:.24s"><span>3</span><b>ابعت على واتساب</b><p>طلبك بيتسجل عند المحل وبيوصله على واتساب.</p></div>
     </div>
@@ -557,13 +416,12 @@ function renderHome() {
     location.hash = '#/menu';
     if (location.hash === '#/menu') route();
   });
-  const scrollBtn = $('[data-scroll-builder]');
+  const scrollBtn = $('[data-scroll-order]');
   if (scrollBtn) scrollBtn.onclick = e => {
     e.preventDefault();
-    $('#pizza-builder')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    $('#hero-order')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
   };
   bindCards();
-  bindBuilder(hero);
   bindHeroMotion();
   pageIn();
 }

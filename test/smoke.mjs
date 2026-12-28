@@ -343,18 +343,25 @@ try {
     css.includes('html[data-theme="dark"]') && indexHtml.includes('wasaya_theme') && appJs.includes('data-theme-toggle'));
   check('أنيميشن ظهور وصور وطيران للسلة واحترام تقليل الحركة',
     css.includes('.reveal') && css.includes('kenburns') && appJs.includes('flyToCart') && css.includes('prefers-reduced-motion'));
-  check('هيرو اصنع بيتزتك: مسرح وبخار ومكونات طائرة وطبقات إضافات',
-    appJs.includes('pizza-stage') && appJs.includes('steam-path') && appJs.includes('float-ing') &&
-    appJs.includes('pizzaLayerHtml') && appJs.includes('اصنع بيتزتك على مزاجك') &&
-    css.includes('.pizza-disc') && css.includes('.layer-cheese') && css.includes('.piece-pepperoni'));
-  check('صنع البيتزا مربوط بالسلة: حجم وإضافات وسعر متحدث وزر إضافة',
-    appJs.includes('data-builder-size') && appJs.includes('data-builder-extra') &&
-    appJs.includes('builder-price') && appJs.includes('builder-add') &&
-    appJs.includes('ضيفها للسلة') && appJs.includes('builderProduct') &&
-    css.includes('.pizza-builder') && css.includes('.extra-chip.on') && css.includes('.size-btn.on'));
-  check('حركة هيرو: عمق مؤشر وتمرير وأزرار مغناطيسية',
+  check('غياب صانع البيتزا والمكونات الكرتونية وطبقات الإضافات',
+    !appJs.includes('اصنع بيتزتك') && !appJs.includes('pizza-builder') &&
+    !appJs.includes('float-ing') && !appJs.includes('pizzaLayerHtml') &&
+    !appJs.includes('data-builder') && !css.includes('.float-ing') &&
+    !css.includes('.pizza-layer') && !css.includes('.piece-') &&
+    !css.includes('.pizza-builder') && !css.includes('.extra-chip'));
+  check('هيرو واقعي: صورة حقيقية وبخار خفيف وبطاقة طلب',
+    appJs.includes('hero-photo') && appJs.includes('hero-photo-img') &&
+    appJs.includes('steam-path') && appJs.includes('بيتزا سخنة وطعم يجنن') &&
+    css.includes('.hero-photo') && css.includes('heroKenBurns'));
+  check('طلب عادي من الهيرو: بطاقات مميزة تفتح تفاصيل الصنف',
+    appJs.includes('heroQuickHtml') && appJs.includes('اطلب على طول') &&
+    appJs.includes('quick-card') && appJs.includes('data-open-product') &&
+    appJs.includes('data-add') && appJs.includes('openProduct') &&
+    css.includes('.hero-order') && css.includes('.quick-card'));
+  check('حركة هيرو سلسة: عمق خفيف وتمرير وأزرار مغناطيسية',
     appJs.includes('bindHeroMotion') && appJs.includes('--hero-scroll') &&
-    appJs.includes('magnetic') && css.includes('.hero-aurora') && css.includes('.flour-dot'));
+    appJs.includes('magnetic') && css.includes('.hero-aurora') &&
+    css.includes('cubic-bezier(.22,1,.36,1)'));
   check('تأثيرات خفيفة: ضوء بطاقات ونص لامع وشريط متحرك وبنتو وعدّاد وشريط سفلي',
     css.includes('.spotlight') && css.includes('.shiny-text') && css.includes('.marquee') &&
     css.includes('.bento') && css.includes('.dock') && css.includes('.glow-border') &&
